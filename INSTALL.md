@@ -1,0 +1,111 @@
+# Install Orca Discord Bridge
+
+Install Node.js 24.4+ and Orca on Linux or macOS. From the bridge checkout, run `npm ci` and `npm run check`.
+
+## Discord Developer Portal
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application**, and name the app. In **General Information**, copy the **Application ID** and leave **Interactions Endpoint URL** blank.
+2. Open **Bot**. Use **Reset Token** to obtain the bot token and store it using your chosen secret source. Leave **Presence Intent**, **Server Members Intent**, **Message Content Intent**, and **Requires OAuth2 Code Grant** off. The service requests only the Guilds intent. [Discord getting started](https://docs.discord.com/developers/quick-start/getting-started)
+3. In **Installation**, enable **Guild Install** only. To use the explicit URL below, set **Install Link** to **None**. Turn **Public Bot** off if only the app owner needs to install it. As the app owner with **Manage Server** on the target server, open this URL with the application ID substituted:
+
+   ```text
+   https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=84992
+   ```
+
+   The permission mask grants **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History**. Message buttons require no separate permission bit. Select the target server and authorize the bot. Use member-specific channel or category overrides to restrict access to the intended channel and deny **View Channel** elsewhere. [Discord permission bits](https://docs.discord.com/developers/topics/permissions)
+4. In Discord, enable **User Settings → Advanced → Developer Mode**. Right-click the target channel and select **Copy Channel ID**. Right-click the owner's account and select **Copy User ID**. Use those IDs as strings in the config.
+
+## Configuration
+
+The service and CLI read `~/.orca/discord-bridge/config.json` by default. Set `ORCA_DISCORD_CONFIG` to override that path in both.
+
+```sh
+install -d -m 700 "$HOME/.orca/discord-bridge"
+cp config.example.json "$HOME/.orca/discord-bridge/config.json"
+chmod 600 "$HOME/.orca/discord-bridge/config.json"
+```
+
+| Setting | Purpose |
+| --- | --- |
+| `channelId`, `ownerId` | Discord text channel for posts and Discord user allowed to decide |
+| `botAddress` | Orca bot address for receipt status mail, such as `bot:<id>` |
+| `tokenSource`, `signingKeySource` | Sources for the Discord token and base64-encoded PKCS#8 Ed25519 private key |
+| `socketPath` | Absolute path to the local Unix socket, up to 103 bytes on macOS or 107 bytes on Linux |
+| `publicKeyPath`, `orcaPath` | Absolute paths to the pinned Ed25519 public key and Orca CLI |
+| `audit` | Start with `true` to record audit-only decisions |
+
+Edit the config with your IDs and absolute paths. Give `socketPath` a dedicated parent directory. The service creates it with mode 0700 and stores SQLite state and the `receipts/` directory there.
+
+### Secret sources
+
+Choose a source independently for each secret. The bridge trims leading and trailing whitespace and rejects empty values.
+
+| Source | Example |
+| --- | --- |
+| Environment variable inherited by the bridge | `{"type":"env","name":"ORCA_DISCORD_TOKEN"}` or `{"type":"env","name":"ORCA_DISCORD_SIGNING_KEY"}` |
+| Absolute path to a regular file owned by the bridge user with Unix mode 0600 | `{"type":"file","path":"/home/you/.orca/discord-bridge/signing.key"}` |
+| Command that exits successfully and writes the secret to stdout | `{"type":"command","argv":["/usr/bin/pass","show","orca/discord-token"]}` |
+
+Commands run directly with an argument array, inherit the bridge's environment, and have a 10-second timeout. Use the same form for 1Password's `op read`, `systemd-creds decrypt`, or macOS's `security find-generic-password`. Configure the program so it can read the secret unattended. Keep secret values out of command arguments and checked-in files.
+
+Generate an Ed25519 pair for the example file source. This creates both files exclusively with mode 0600. Set both paths in the config to match.
+
+```sh
+node --input-type=module -e '
+  import { generateKeyPairSync } from "node:crypto";
+  import { writeFileSync } from "node:fs";
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const options = { flag: "wx", mode: 0o600 };
+  writeFileSync(process.argv[1], publicKey.export({ type: "spki", format: "pem" }), options);
+  writeFileSync(process.argv[2], privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"), options);
+' "$HOME/.orca/discord-bridge/public.pem" "$HOME/.orca/discord-bridge/signing.key"
+```
+
+## Running the bridge
+
+### Plain Node on Linux or macOS
+
+Start the bridge from the checkout with `node src/service.ts`. If your config uses an environment source, supply the named variable in the environment that starts Node. For an interactive token prompt in Bash, run `read -rs ORCA_DISCORD_TOKEN` and then `export ORCA_DISCORD_TOKEN`. From another terminal run `node src/cli.ts post --text 'Bridge online'`.
+
+### Linux with systemd
+
+Copy the [systemd user unit](examples/orca-discord-bridge.service) to `~/.config/systemd/user/orca-discord-bridge.service` and replace its Node and checkout paths. For unattended startup, configure a file or command source, or add an `EnvironmentFile=` pointing to a private 0600 file containing the named secret variables. Stop any foreground instance before starting the unit.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now orca-discord-bridge.service
+journalctl --user -u orca-discord-bridge.service
+```
+
+### macOS with launchd
+
+Copy the [LaunchAgent template](examples/com.example.orca-discord-bridge.plist) to `~/Library/LaunchAgents/` and edit the absolute paths. Configure a secret source accessible to the agent. Stop any foreground instance before loading it.
+
+```sh
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.example.orca-discord-bridge.plist"
+```
+
+### macOS Keychain example
+
+Run `security add-generic-password -a orca-discord -s 'Orca Discord bridge token' -T /usr/bin/security -w` and enter the token at the hidden prompt. Use a command source like this, replacing the account, service and path with your own.
+
+```json
+{
+  "type": "command",
+  "argv": ["/usr/bin/security", "find-generic-password", "-w", "-a", "orca-discord", "-s", "Orca Discord bridge token", "/Users/you/Library/Keychains/login.keychain-db"]
+}
+```
+
+Use a separate item for the signing key and keep the login Keychain unlocked while the bridge runs. Existing configurations using `tokenItem`, `signingKeyItem`, and optional `keychainAccount` continue to read the same login Keychain items. When `keychainAccount` is omitted, it defaults to the local username. An explicit source takes precedence for its corresponding secret. The bridge checks that the private key matches the configured public pin at startup.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Service restarts or Discord login fails | Check the bridge log and whether the configured secret sources are accessible in its runtime environment. |
+| Connected to Discord but unable to post | Check the bot’s guild installation, the channel ID, and the channel’s View Channel, Send Messages and Embed Links overrides. |
+| Card command rejects an item | Check that the local Orca item still has a pending ask and that its question fits on one card. |
+| Receipt mail is delayed | Look in the socket directory’s `receipts/` folder and check the service log for delivery retries. |
+| Receipt verification is rejected | Check expiry, the pinned public key, the pending ask revision and whether the receipt has already been consumed. |
+
+Run `npm run check` to typecheck and run the receipt and card-binding tests.
