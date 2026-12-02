@@ -11,6 +11,7 @@ import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ComponentType,
   Events, GatewayIntentBits, MessageFlags,
 } from 'discord.js';
+import { renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
 import { currentAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
@@ -79,8 +80,7 @@ async function publish(input: Record<string, unknown>) {
   const request = requestId();
   const heading = `Item #${item} · ${title}`;
   const otherUrl = itemUrl ?? '';
-  const itemReference = otherUrl ? `<${otherUrl}>` : `Open item #${item} in Orca`;
-  const description = [ask, `Why: ${why}`, itemReference, ...links.map(url => `<${url}>`)].join('\n\n');
+  const description = renderCardBody(item, ask, why, otherUrl, links);
   if (description.length > 4096) throw new Error('Card description too long');
   const message = await channel.send({
     embeds: [{ title: heading, description, footer: { text: cfg.audit ? 'Audit · 30 minutes' : 'Expires in 30 minutes' } }],
