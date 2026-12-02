@@ -18,7 +18,7 @@
     "discord.js": "^14.26.0"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.11",
     "typescript": "^5.9.0"
   },
   "description": "Post Orca notices and collect signed Discord decisions with a local macOS bridge.",
