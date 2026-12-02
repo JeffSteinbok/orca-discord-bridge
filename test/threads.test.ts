@@ -26,7 +26,7 @@ async function setup(t: TestContext) {
   assert.equal(channel?.type, ChannelType.GuildText);
   fetch.mock.resetCalls();
   const request = t.mock.method(client.rest, 'post', async (route: string) =>
-    route === Routes.threads(channelId) ? { ...threadData, thread_metadata: { archived: false, locked: false } } : { id: messageId });
+    route === Routes.threads(channelId, messageId) ? { ...threadData, thread_metadata: { archived: false, locked: false } } : { id: messageId });
   return {
     fetch, request,
     publish: (input: Record<string, unknown>) =>
@@ -37,12 +37,16 @@ async function setup(t: TestContext) {
 test('creates a public thread and sends the first message into it', async t => {
   const { publish, request } = await setup(t);
   assert.equal(await publish({ command: 'thread', name: 'Issue', text: '@everyone hello' }), threadId);
-  assert.equal(request.mock.calls[0].arguments[0], Routes.threads(channelId));
+  assert.equal(request.mock.calls[0].arguments[0], Routes.channelMessages(channelId));
   assert.partialDeepStrictEqual(request.mock.calls[0].arguments[1], {
-    body: { type: ChannelType.PublicThread, name: 'Issue' },
+    body: { content: 'Issue', allowed_mentions: { parse: [] } },
   });
-  assert.equal(request.mock.calls[1].arguments[0], Routes.channelMessages(threadId));
+  assert.equal(request.mock.calls[1].arguments[0], Routes.threads(channelId, messageId));
   assert.partialDeepStrictEqual(request.mock.calls[1].arguments[1], {
+    body: { name: 'Issue' },
+  });
+  assert.equal(request.mock.calls[2].arguments[0], Routes.channelMessages(threadId));
+  assert.partialDeepStrictEqual(request.mock.calls[2].arguments[1], {
     body: { content: '@everyone hello', allowed_mentions: { parse: [] } },
   });
 });
@@ -67,7 +71,7 @@ test('rejects invalid input and threads outside the configured channel before se
 
 test('reports the created thread ID if its first message fails', async t => {
   const { publish, request } = await setup(t);
-  request.mock.mockImplementationOnce(async () => { throw new Error('Discord unavailable'); }, 1);
+  request.mock.mockImplementationOnce(async () => { throw new Error('Discord unavailable'); }, 2);
   await assert.rejects(publish({ command: 'thread', name: 'Issue', text: 'Update' }), error =>
     error instanceof ThreadMessageError && error.threadId === threadId);
 });

@@ -35,16 +35,19 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 | Command | Action |
 | --- | --- |
 | `post --text 'Started item #42'` | Post a notice in the configured channel |
-| `thread --name 'Item #42' --text 'Starting the review'` | Create a public thread and print its ID |
+| `thread --name 'Item #42' --text 'Starting the review'` | Post a starter with the thread name, create a public thread from it, post the update inside, and print the thread ID |
 | `post --thread THREAD_ID --text 'Review complete'` | Post to a public thread in the configured channel |
 | `card --item 42` | Read the pending Orca ask and post its approval card |
-| `card --item 42 --thread THREAD_ID --notify-text 'Needs you: review item #42'` | Post the approval card in an existing public thread and optionally post a short link in the configured channel |
+| `card --item 42 --thread THREAD_ID` | Post the card in an existing public thread and add a single thread mention in the configured channel |
+| `card --item 42 --thread-name 'Item #42'` | Post a question in the configured channel and start a public thread from that message for the card |
 | `card ./card.json` | Post a card with custom context or an HTTPS item link |
 | `verify /absolute/path/to/receipts/REQUEST_ID.json` | Consume a valid receipt and print the verified decision as JSON |
 
-For `card ./card.json`, supply `item`, `askEventId`, `title`, and `ask`. Optional fields include `why`, `itemUrl`, and `links`. Get the current ask event ID and text with `orca bot item show 42 --environment local --json` from `result.item.question.eventId` and `result.item.question.text`.
+For `card ./card.json`, supply `item`, `askEventId`, and `ask`. Optional fields include `why`, `itemUrl`, and `links`. Get the current ask event ID and text with `orca bot item show 42 --environment local --json` from `result.item.question.eventId` and `result.item.question.text`.
 
-Audit decisions are observational. Only a verified `approve` with `audit: false` can grant approval. The Orca read and SQLite replay check are separate operations, so enforce the reported ask revision when applying a decision. Use Orca to answer the ask. Preserve the bridge's local state across restarts to retain replay protection.
+The embed title shows the question. The description shows its context when distinct from the question. Discord renders the first five Orca options in order as buttons, with labels shortened to 80 characters when needed. Asks without options get Approve and Hold. Supply `itemUrl` to show the Other: open in Orca link.
+
+New signed receipts include the zero-based `optionIndex` and full `optionLabel`. Fallback buttons also retain the legacy `choice` field. Custom choices should be applied according to the bound Orca ask. Audit decisions are observational. The Orca read and SQLite replay check are separate operations, so enforce the reported ask revision when applying a decision. Use Orca to answer the ask. Preserve the bridge's local state across restarts to retain replay protection.
 
 ## License
 

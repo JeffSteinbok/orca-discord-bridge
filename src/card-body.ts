@@ -1,15 +1,26 @@
-const approve = /^[ \t]*[•*-][ \t]+Approve[ \t]*$/i;
-const hold = /^[ \t]*[•*-][ \t]+Hold[ \t]*$/i;
+export const fallbackOptions = ['Approve', 'Hold'];
 
-export function renderCardBody(item: string, ask: string, why: string, itemUrl: string, links: string[]) {
+export function splitAsk(ask: string) {
   const lines = ask.trimEnd().split(/\r?\n/);
-  const [first = '', second = ''] = lines.slice(-2);
-  // Orca appends the choices to its question text. Only strip the trailing pair.
-  if ((approve.test(first) && hold.test(second)) || (hold.test(first) && approve.test(second))) {
-    lines.splice(-2);
+  const options: string[] = [];
+  const optionLine = /^[ \t]+-[ \t]+(\S.*)$/;
+  let match = lines.at(-1)?.match(optionLine);
+  while (match) {
+    options.unshift(match[1].trim());
+    lines.pop();
+    match = lines.at(-1)?.match(optionLine);
   }
+  return { question: lines.pop()?.trim() ?? '', context: lines.join('\n').trim(), options };
+}
 
-  const question = lines.join('\n').trim();
-  const references = [itemUrl ? `<${itemUrl}>` : `Open item #${item} in Orca`, ...links.map(url => `<${url}>`)];
-  return [question, `**Why:** ${why.trim()}`, references.join('\n')].filter(Boolean).join('\n\n');
+export function renderCardBody(ask: string, structured?: { prompt: string; context?: string }, why = '', links: string[] = []) {
+  const rendered = structured ? undefined : splitAsk(ask);
+  const question = structured?.prompt.trim() ?? rendered?.question ?? '';
+  const context = structured?.context?.trim() ?? rendered?.context ?? '';
+  const description = [context, why.trim()]
+    .filter(value => value && value !== question && value !== 'A decision is pending in Orca.');
+  return {
+    question,
+    description: [...new Set(description), ...links.map(url => `<${url}>`)].join('\n\n'),
+  };
 }
