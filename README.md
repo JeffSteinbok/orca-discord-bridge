@@ -95,9 +95,13 @@ Add `src/cli.ts` to PATH via an executable symlink called `orca-discord`, or inv
 
 ```sh
 orca-discord post --text 'Started item #42 — review service setup'
+orca-discord thread --name 'Item #42' --text 'Starting the review'
+orca-discord post --thread <thread-id> --text 'Review complete'
 orca-discord card --item 42
 orca-discord verify /absolute/path/to/receipts/REQUEST_ID.json
 ```
+
+The `thread` command prints the ID of the new public thread. Use that ID or an existing public thread ID from the configured channel with `post --thread`. The bot needs Create Public Threads and Send Messages in Threads permissions.
 
 Use `card --item` for a single Approve/Hold ask. It reads the pending question and options from Orca, and binds the card to that ask event ID. Use `orca-discord card ./card.json` when you want to supply an HTTPS item link or custom context.
 

@@ -13,6 +13,7 @@ import {
 } from 'discord.js';
 import { renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
+import { publishThread, ThreadMessageError } from './threads.ts';
 import { currentAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
 
@@ -56,6 +57,9 @@ async function codingChannel() {
 }
 
 async function publish(input: Record<string, unknown>) {
+  if (input.command === 'thread' || (input.command === 'post' && input.thread !== undefined)) {
+    return publishThread(input, cfg.channelId, codingChannel, id => client.channels.fetch(id));
+  }
   if (input.command === 'post') {
     if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 500) {
       throw new Error('Post must contain 1–500 characters');
@@ -179,9 +183,9 @@ const server = createServer(async (req, res) => {
     }
     if (!client.isReady()) throw new Error('Discord not ready');
     res.end(JSON.stringify({ result: await publish(JSON.parse(body)) }));
-  } catch {
+  } catch (error) {
     res.statusCode = 400;
-    res.end(JSON.stringify({ error: 'Request rejected or Discord unavailable' }));
+    res.end(JSON.stringify({ error: error instanceof ThreadMessageError ? error.message : 'Request rejected or Discord unavailable' }));
   }
 });
 server.requestTimeout = 10_000;
