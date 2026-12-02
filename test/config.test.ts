@@ -1,6 +1,8 @@
 /** Configuration upgrade tests with a fixture from before the macOS Keychain reader migration. */
 import assert from 'node:assert/strict';
-import { userInfo } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
@@ -10,12 +12,50 @@ test('legacy example config defaults to the macOS account and preserves the sign
   process.env.ORCA_DISCORD_CONFIG = fileURLToPath(new URL('./legacy-config.json', import.meta.url));
   try {
     const config = loadConfig();
-    assert.equal(config.keychainAccount, userInfo().username);
-    assert.equal(config.signingKeyItem, 'Orca Discord bridge signing key');
+    for (const [source, item] of [
+      [config.tokenSource, 'Orca Discord bridge token'],
+      [config.signingKeySource, 'Orca Discord bridge signing key'],
+    ]) {
+      assert.deepEqual(source, { type: 'command', argv: [
+        '/usr/bin/security', 'find-generic-password', '-w', '-a', userInfo().username,
+        '-s', item, join(homedir(), 'Library', 'Keychains', 'login.keychain-db'),
+      ] });
+    }
     assert.equal(config.publicKeyPath, '/Users/you/.orca/discord-bridge/public.pem');
     assert.equal(config.audit, true);
   } finally {
     if (previous === undefined) delete process.env.ORCA_DISCORD_CONFIG;
     else process.env.ORCA_DISCORD_CONFIG = previous;
   }
+});
+
+test('explicit sources override legacy settings independently', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'config.json');
+  const previous = process.env.ORCA_DISCORD_CONFIG;
+  process.env.ORCA_DISCORD_CONFIG = path;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ORCA_DISCORD_CONFIG;
+    else process.env.ORCA_DISCORD_CONFIG = previous;
+  });
+
+  const legacy = JSON.parse(readFileSync(new URL('./legacy-config.json', import.meta.url), 'utf8'));
+  const settings = {
+    ...legacy,
+    keychainAccount: 'bridge-account',
+    tokenSource: { type: 'env', name: 'ORCA_DISCORD_TOKEN' },
+  };
+  writeFileSync(path, JSON.stringify(settings));
+  const config = loadConfig();
+  assert.deepEqual(config.tokenSource, settings.tokenSource);
+  assert.equal(config.signingKeySource.type, 'command');
+  assert.equal(config.signingKeySource.argv[4], 'bridge-account');
+
+  writeFileSync(path, JSON.stringify({ ...settings, signingKeySource: { type: 'file', path: 'relative' } }));
+  assert.throws(() => loadConfig(), /Invalid signingKeySource/);
+
+  const example = JSON.parse(readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
+  writeFileSync(path, JSON.stringify(example));
+  assert.deepEqual(loadConfig().signingKeySource, example.signingKeySource);
 });

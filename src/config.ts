@@ -1,27 +1,58 @@
-/** Configuration and private state paths. The macOS account owns the configuration and bridge state. */
+/** Configuration and private state paths. The bridge user owns the configuration and bridge state. */
 import { readFileSync, mkdirSync, lstatSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import type { SecretSource } from './secrets.ts';
 
 export type Config = {
   channelId: string; ownerId: string; botAddress: string; socketPath: string;
-  tokenItem: string; signingKeyItem: string; publicKeyPath: string; keychainAccount: string;
+  tokenSource: SecretSource; signingKeySource: SecretSource; publicKeyPath: string;
   orcaPath: string; audit: boolean;
 };
+
+function secretSource(cfg: Record<string, unknown>, field: string, legacyItem: string): SecretSource {
+  if (!Object.hasOwn(cfg, field)) {
+    const item = cfg[legacyItem];
+    const account = Object.hasOwn(cfg, 'keychainAccount') ? cfg.keychainAccount : userInfo().username;
+    if (typeof item === 'string' && item && typeof account === 'string' && account) {
+      return { type: 'command', argv: [
+        '/usr/bin/security', 'find-generic-password', '-w', '-a', account, '-s', item,
+        join(homedir(), 'Library', 'Keychains', 'login.keychain-db'),
+      ] };
+    }
+    throw new Error(`Missing or invalid ${field} or legacy Keychain settings`);
+  }
+  const source = cfg[field];
+  if (source && typeof source === 'object' && 'type' in source) {
+    if (source.type === 'env' && 'name' in source && typeof source.name === 'string' &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(source.name)) return { type: 'env', name: source.name };
+    if (source.type === 'file' && 'path' in source && typeof source.path === 'string' &&
+        !source.path.includes('\0') && isAbsolute(source.path)) return { type: 'file', path: source.path };
+    if (source.type === 'command' && 'argv' in source && Array.isArray(source.argv) && source.argv[0] &&
+        source.argv.every(arg => typeof arg === 'string' && !arg.includes('\0'))) {
+      return { type: 'command', argv: source.argv as [string, ...string[]] };
+    }
+  }
+  throw new Error(`Invalid ${field}`);
+}
 
 /** Read the bridge configuration and validate paths and identifiers. */
 export function loadConfig(): Config {
   const path = process.env.ORCA_DISCORD_CONFIG ?? join(homedir(), '.orca', 'discord-bridge', 'config.json');
   const cfg: Config = JSON.parse(readFileSync(path, 'utf8'));
-  if (!Object.hasOwn(cfg, 'keychainAccount')) cfg.keychainAccount = userInfo().username;
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error('Invalid bridge config');
   for (const key of ['socketPath', 'publicKeyPath', 'orcaPath'] as const) {
     if (typeof cfg[key] !== 'string' || !isAbsolute(cfg[key])) throw new Error(`Invalid ${key}`);
   }
-  if (Buffer.byteLength(cfg.socketPath) > 103 || !/^\d{17,20}$/.test(cfg.channelId) ||
+  const socketLimit = process.platform === 'linux' ? 107 : 103;
+  if (Buffer.byteLength(cfg.socketPath) > socketLimit || !/^\d{17,20}$/.test(cfg.channelId) ||
       !/^\d{17,20}$/.test(cfg.ownerId) || !/^bot:[\w-]+$/.test(cfg.botAddress) ||
-      ![cfg.tokenItem, cfg.signingKeyItem, cfg.keychainAccount].every(x => typeof x === 'string' && x.length > 0) ||
       typeof cfg.audit !== 'boolean') throw new Error('Invalid bridge config');
-  return cfg;
+  return {
+    ...cfg,
+    tokenSource: secretSource(cfg, 'tokenSource', 'tokenItem'),
+    signingKeySource: secretSource(cfg, 'signingKeySource', 'signingKeyItem'),
+  };
 }
 
 /** Create or validate an owner-only directory without accepting symlinks. */

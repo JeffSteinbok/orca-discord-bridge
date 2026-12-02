@@ -21,7 +21,7 @@
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
   },
-  "description": "Post Orca notices and collect signed Discord decisions with a local macOS bridge.",
+  "description": "Discord task posts and signed owner-approval buttons for Orca bots.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/JeffSteinbok/orca-discord-bridge.git"
