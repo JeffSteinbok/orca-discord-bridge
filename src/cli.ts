@@ -3,6 +3,7 @@ import { createPublicKey } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { loadConfig, storePath } from './config.ts';
+import { currentAsk } from './orca.ts';
 import { openStore, verifyReceipt } from './core.ts';
 
 try {
@@ -17,7 +18,7 @@ try {
     const key = createPublicKey(readFileSync(cfg.publicKeyPath));
     const db = openStore(storePath(cfg, 'verified.sqlite'));
     try {
-      const receipt = verifyReceipt(db, readFileSync(args[0], 'utf8'), key, cfg, Date.now());
+      const receipt = verifyReceipt(db, readFileSync(args[0], 'utf8'), key, cfg, item => currentAsk(cfg.orcaPath, item));
       console.log(JSON.stringify({ ...receipt, audit: cfg.audit || receipt.audit }));
     } finally {
       db.close();

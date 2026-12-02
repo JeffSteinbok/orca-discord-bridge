@@ -10,7 +10,8 @@ import {
   Events, GatewayIntentBits, MessageFlags,
 } from 'discord.js';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
-import { askHash, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
+import { currentAsk } from './orca.ts';
+import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
 
 const cfg = loadConfig();
 process.umask(0o077);
@@ -47,15 +48,19 @@ async function publish(input: Record<string, unknown>) {
     }
     return (await (await codingChannel()).send({ content: input.text, allowedMentions })).id;
   }
-  const { item, title, ask, why, itemUrl, links = [] } = input;
+  const { item, askEventId, title, ask, why, itemUrl, links = [] } = input;
   const validText = (v: unknown, max: number): v is string =>
     typeof v === 'string' && !!v.trim() && v.length <= max;
   const validUrl = (v: unknown): v is string =>
     typeof v === 'string' && /^https:\/\/[^\s<>]+$/i.test(v) && v.length <= 512 && URL.canParse(v);
   if (input.command !== 'card' || typeof item !== 'string' || !itemNumber(item) ||
-      !validText(title, 220) || !validText(ask, 1500) || !validText(why, 750) ||
+      !isEvent(askEventId) || !validText(title, 220) || !validText(ask, 1500) || !validText(why, 750) ||
       !validUrl(itemUrl) || !Array.isArray(links) || links.length > 3 || !links.every(validUrl)) {
     throw new Error('Invalid card input');
+  }
+  const revision = currentAsk(cfg.orcaPath, item);
+  if (revision.askEventId !== askEventId || revision.askHash !== askHash(ask)) {
+    throw new Error('Card does not match the current pending Orca ask');
   }
   const channel = await codingChannel();
   const request = requestId();
@@ -67,11 +72,11 @@ async function publish(input: Record<string, unknown>) {
     components: [buttons(request, itemUrl)], allowedMentions,
   });
   const card: Card = {
-    request, item, askHash: askHash(ask), title: heading, description, otherUrl: itemUrl,
+    ...revision, request, title: heading, description, otherUrl: itemUrl,
     app: client.application!.id, guild: channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(request, JSON.stringify(card));
-  return { request, message: message.id, expires: card.expires };
+  return { request, server: card.server, item, askEventId, message: message.id, expires: card.expires };
 }
 
 client.on(Events.InteractionCreate, async interaction => {

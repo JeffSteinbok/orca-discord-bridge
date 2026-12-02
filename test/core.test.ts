@@ -10,7 +10,7 @@ function fixture() {
   const policy = { ownerId: '100000000000000001', channelId: '100000000000000002' };
   const time = Date.now();
   const card: Card = {
-    request: requestId(), item: '42', askHash: askHash('Restart?'), title: 'Restart?',
+    request: requestId(), item: '42', server: '00000000-0000-4000-8000-000000000001', askEventId: 'e2580', askHash: askHash('Restart?'), title: 'Restart?',
     description: 'Approval request', otherUrl: 'https://example.com/items/42',
     expires: time + lifetime, audit: true, app: '100000000000000003',
     guild: '100000000000000004', message: '100000000000000005',
@@ -23,7 +23,8 @@ function fixture() {
   const record = (overrides = {}, now = time) =>
     recordClick(db, { ...click, ...overrides }, policy, key.privateKey, false, now);
   const receipt = () => String(db.prepare('SELECT receipt FROM cards').get()?.receipt);
-  return { card, policy, time, key, verifier, record, receipt };
+  const getCurrentAsk = () => card;
+  return { getCurrentAsk, card, policy, time, key, verifier, record, receipt };
 }
 
 test('owner decision is signed, inherits audit mode and can only be used once', () => {
@@ -32,7 +33,7 @@ test('owner decision is signed, inherits audit mode and can only be used once', 
   assert.equal(decision.audit, true);
   assert.equal(decision.choice, 'hold');
   assert.throws(() => f.record(), /already decided/);
-  const verify = () => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.time);
+  const verify = () => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.time);
   assert.deepEqual(verify(), decision);
   assert.throws(verify, /already used/);
 });
@@ -55,17 +56,30 @@ test('card and receipt expire at the deadline', () => {
   const f = fixture();
   assert.throws(() => f.record({}, f.card.expires), /expired/);
   f.record({}, f.card.expires - 1);
-  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.card.expires), /expired/);
+  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.card.expires), /expired/);
 });
 
 test('wrong signing key and tampered payload fail without consuming the receipt', () => {
   const f = fixture();
   f.record();
   const wrongKey = generateKeyPairSync('ed25519').publicKey;
-  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), wrongKey, f.policy, f.time), /signature/);
+  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), wrongKey, f.policy, f.getCurrentAsk, () => f.time), /signature/);
   const modified = JSON.parse(f.receipt());
   const payload = JSON.parse(Buffer.from(modified.payload, 'base64url').toString('utf8'));
   modified.payload = Buffer.from(JSON.stringify({ ...payload, choice: 'approve', audit: false })).toString('base64url');
-  assert.throws(() => verifyReceipt(f.verifier, JSON.stringify(modified), f.key.publicKey, f.policy, f.time), /signature/);
-  assert.equal(verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.time).choice, 'hold');
+  assert.throws(() => verifyReceipt(f.verifier, JSON.stringify(modified), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.time), /signature/);
+  assert.equal(verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.time).choice, 'hold');
+});
+
+test('identical ask text on a different revision, server or item cannot consume a receipt', () => {
+  const f = fixture();
+  const decision = f.record();
+  for (const changed of [
+    { askEventId: 'e2581' }, { server: 'fa4729fa-70dc-4d44-ab0a-c5be3bf43e60' }, { item: '43' },
+  ]) {
+    assert.throws(() => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy,
+      () => ({ ...f.card, ...changed }), () => f.time), /current pending Orca ask/);
+  }
+  assert.deepEqual(verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy,
+    f.getCurrentAsk, () => f.time), decision);
 });

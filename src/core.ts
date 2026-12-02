@@ -2,13 +2,14 @@ import { createHash, randomBytes, sign, verify, type KeyObject } from 'node:cryp
 import { DatabaseSync } from 'node:sqlite';
 
 export const lifetime = 30 * 60 * 1000;
-const domain = 'orca-discord-approval/v1\n';
+const domain = 'orca-discord-approval/v2\n';
 export const requestId = () => randomBytes(16).toString('hex');
 export const askHash = (ask: string) => createHash('sha256').update(ask).digest('hex');
 
 export type Choice = 'approve' | 'hold';
-export type Card = {
-  request: string; item: string; askHash: string; title: string; description: string;
+export type AskRevision = { server: string; item: string; askEventId: string; askHash: string };
+export type Card = AskRevision & {
+  request: string; title: string; description: string;
   otherUrl: string; app: string; guild: string; message: string; expires: number; audit: boolean;
 };
 export type Click = {
@@ -17,8 +18,8 @@ export type Click = {
   otherUrl: string;
 };
 type Policy = { channelId: string; ownerId: string };
-export type Receipt = {
-  v: 1; request: string; item: string; askHash: string; choice: Choice;
+export type Receipt = AskRevision & {
+  v: 2; request: string; choice: Choice;
   app: string; guild: string; channel: string; message: string; user: string;
   interaction: string; time: number; expires: number; audit: boolean;
 };
@@ -26,7 +27,8 @@ export type Receipt = {
 // Fixed field order, UTF-8, compact JSON and integer millisecond timestamps.
 function canonical(p: Receipt) {
   return JSON.stringify({
-    v: p.v, request: p.request, item: p.item, askHash: p.askHash, choice: p.choice,
+    v: p.v, request: p.request, server: p.server, item: p.item, askEventId: p.askEventId,
+    askHash: p.askHash, choice: p.choice,
     app: p.app, guild: p.guild, channel: p.channel, message: p.message, user: p.user,
     interaction: p.interaction, time: p.time, expires: p.expires, audit: p.audit,
   });
@@ -34,6 +36,9 @@ function canonical(p: Receipt) {
 const snowflake = (value: string) => typeof value === 'string' && /^\d{17,20}$/.test(value);
 export const itemNumber = (value: string) => typeof value === 'string' && /^[1-9]\d{0,14}$/.test(value);
 export const isRequest = (value: string) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+export const isServer = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+export const isEvent = (value: unknown): value is string => typeof value === 'string' && /^e[1-9]\d*$/.test(value);
 const isChoice = (value: string): value is Choice => value === 'approve' || value === 'hold';
 
 export function openStore(path: string) {
@@ -56,13 +61,15 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
   const row = db.prepare('SELECT card, receipt FROM cards WHERE request = ?').get(click.request);
   if (!row || row.receipt) throw new Error('Card unavailable or already decided');
   const card: Card = JSON.parse(String(row.card));
+  if (!isServer(card.server) || !isEvent(card.askEventId)) throw new Error('Card has no Orca ask revision');
   if (now >= card.expires) throw new Error('Card expired');
   if (card.app !== click.app || card.guild !== click.guild || card.message !== click.message ||
       card.title !== click.title || card.description !== click.description || card.otherUrl !== click.otherUrl) {
     throw new Error('Card does not match');
   }
   const receipt: Receipt = {
-    v: 1, request: card.request, item: card.item, askHash: card.askHash, choice: click.choice,
+    v: 2, request: card.request, server: card.server, item: card.item, askEventId: card.askEventId,
+    askHash: card.askHash, choice: click.choice,
     app: card.app, guild: card.guild, channel: click.channel, message: card.message,
     user: click.user, interaction: click.interaction, time: now, expires: card.expires, audit: audit || card.audit,
   };
@@ -75,7 +82,8 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
   return receipt;
 }
 
-export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject, policy: Policy, now: number): Receipt {
+export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject, policy: Policy,
+  getCurrentAsk: (item: string) => AskRevision, clock = Date.now): Receipt {
   if (envelope.length > 8192 || key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid receipt');
   const { payload, sig } = JSON.parse(envelope);
   if (typeof payload !== 'string' || !/^[\w-]+$/.test(payload) ||
@@ -85,7 +93,9 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
     throw new Error('Invalid signature');
   }
   const p: Receipt = JSON.parse(raw);
-  if (raw !== canonical(p) || p.v !== 1 || !isRequest(p.request) || !itemNumber(p.item) ||
+  const now = clock();
+  if (raw !== canonical(p) || p.v !== 2 || !isRequest(p.request) || !itemNumber(p.item) ||
+      !isServer(p.server) || !isEvent(p.askEventId) ||
       !/^[a-f0-9]{64}$/.test(p.askHash) || !isChoice(p.choice) || typeof p.audit !== 'boolean' ||
       ![p.app, p.guild, p.channel, p.message, p.user, p.interaction].every(snowflake) ||
       p.channel !== policy.channelId || p.user !== policy.ownerId ||
@@ -93,6 +103,12 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
       now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetime) {
     throw new Error('Invalid or expired receipt');
   }
+  const current = getCurrentAsk(p.item);
+  if (current.server !== p.server || current.item !== p.item ||
+      current.askEventId !== p.askEventId || current.askHash !== p.askHash) {
+    throw new Error('Receipt does not match the current pending Orca ask');
+  }
+  if (clock() >= p.expires) throw new Error('Receipt expired');
   if (db.prepare('INSERT OR IGNORE INTO consumed VALUES (?, ?)').run(p.request, p.interaction).changes !== 1) {
     throw new Error('Receipt already used');
   }

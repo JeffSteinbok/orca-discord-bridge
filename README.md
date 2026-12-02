@@ -4,7 +4,7 @@ A small macOS service that posts Orca task notices and approval cards to one Dis
 
 ## Trust model
 
-Run the service and Orca as the same trusted macOS user. The login Keychain limits password access to the dedicated Keychain reader executable. The macOS user can invoke that reader and change the bridge code, config, pinned public key or SQLite state, so the bridge provides no isolation from other processes running under that user. The socket, state and receipt directory are private to that user. Discord status mail is a wake-up hint. Use the verifier and compare the signed item and ask hash against the current Orca ask before any action. The verifier consumes a receipt on successful verification, even in audit mode. It does not write a native Orca answer.
+Run the service and Orca as the same trusted macOS user. The login Keychain limits password access to the dedicated Keychain reader executable. The macOS user can invoke that reader and change the bridge code, config, pinned public key or SQLite state, so the bridge provides no isolation from other processes running under that user. The socket, state and receipt directory are private to that user. Discord status mail is a wake-up hint. Run the verifier before acting. It checks the signed server, item, ask event ID, and text hash against the current pending ask. The verifier consumes a receipt on successful verification, even in audit mode. It does not write a native Orca answer.
 
 ## Discord Developer Portal
 
@@ -69,6 +69,7 @@ Example `card.json`:
 ```json
 {
   "item": "42",
+  "askEventId": "e2580",
   "title": "Restart the service?",
   "ask": "Approve restarting the service to load the reviewed change?",
   "why": "The change is staged and the restart briefly interrupts service.",
@@ -77,6 +78,6 @@ Example `card.json`:
 }
 ```
 
-Supply the exact current ask as `ask` and use an HTTPS URL that opens the item on the owner's Discord client. Use this for single Approve/Hold asks. In an audit pilot, use a scratch item and try both an owner and non-owner account. The bridge writes the signed receipt locally, sends status mail containing its path to the item's Orca chat, and updates the card. Interrupted status delivery retries until expiry, and duplicate mail can occur.
+Use `orca bot item show 42 --environment local --json` to get `result.item.question.eventId` and `result.item.question.text`. Supply those as `askEventId` and `ask` and use an HTTPS URL that opens the item on the owner's Discord client. Use this for single Approve/Hold asks. In an audit pilot, use a scratch item and try both an owner and non-owner account. The bridge writes the signed receipt locally, sends status mail containing its path to the item's Orca chat, and updates the card. Interrupted status delivery retries until expiry, and duplicate mail can occur.
 
-On receipt, run `verify` and read the JSON output. Check the returned item and SHA-256 hash of the current ask's exact UTF-8 text against `item` and `askHash`. Audit decisions are observational. In an enabled approval workflow only a verified `approve` with `audit: false` can grant approval for the matching pending ask. Use native Orca for answering or replacing the ask. Preserve the local state across restarts to retain replay protection, and stop the bridge before rotating its signing key.
+On receipt, run `verify` and read the JSON output. The verifier reads the current pending ask from local Orca and rejects a receipt if the server, item, revision, or text hash differs, even when a replacement uses identical wording. It records the request ID in SQLite before returning the decision. The Orca read and the bridge's SQLite insert are separate operations. An action that can race an Orca ask change must enforce the reported revision when applying the decision. Audit decisions are observational. In an enabled approval workflow only a verified `approve` with `audit: false` can grant approval for the matching pending ask. Use native Orca for answering or replacing the ask. Preserve the local state across restarts to retain replay protection, and stop the bridge before rotating its signing key.
