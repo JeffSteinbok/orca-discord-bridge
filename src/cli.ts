@@ -11,11 +11,14 @@ try {
   const [command, ...args] = process.argv.slice(2);
   const post = command === 'post' &&
     ((args.length === 1 && args[0] !== '--text') || (args.length === 2 && args[0] === '--text'));
+  const threadPost = command === 'post' && args.length === 4 && args[0] === '--thread' &&
+    /^\d{17,20}$/.test(args[1]) && args[2] === '--text';
+  const threadCreate = command === 'thread' && args.length === 4 && args[0] === '--name' && args[2] === '--text';
   const cardFile = command === 'card' && args.length === 1 && args[0] !== '--item';
   const cardItem = command === 'card' && args.length === 2 && args[0] === '--item' && itemNumber(args[1]);
   const verify = command === 'verify' && args.length === 1;
-  if (!post && !cardFile && !cardItem && !verify) {
-    throw new Error('Usage: orca-discord post --text <text> | card --item <number> | card <card.json> | verify <receipt.json>');
+  if (!post && !threadPost && !threadCreate && !cardFile && !cardItem && !verify) {
+    throw new Error('Usage: orca-discord post [--thread <id>] --text <text> | thread --name <name> --text <text> | card --item <number> | card <card.json> | verify <receipt.json>');
   }
   const cfg = loadConfig();
   if (command === 'verify') {
@@ -33,6 +36,10 @@ try {
     let payload;
     if (post) {
       payload = { command, text: args.at(-1) };
+    } else if (threadPost) {
+      payload = { command, thread: args[1], text: args[3] };
+    } else if (threadCreate) {
+      payload = { command, name: args[1], text: args[3] };
     } else if (cardItem) {
       const { revision, title, text } = pendingAsk(cfg.orcaPath, args[1]);
       payload = { command, item: revision.item, askEventId: revision.askEventId, title, ask: text,
@@ -59,7 +66,7 @@ try {
       req.on('error', reject);
       req.end(body);
     });
-    console.log(JSON.stringify(result));
+    console.log(threadCreate ? result : JSON.stringify(result));
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Bridge command failed');
