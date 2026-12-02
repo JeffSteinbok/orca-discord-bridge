@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.example.orca-discord-bridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/absolute/path/to/node</string>
+    <string>/absolute/path/to/orca-discord-bridge/src/service.ts</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ORCA_DISCORD_CONFIG</key>
+    <string>/Users/you/.orca/discord-bridge/config.json</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/you/.orca/discord-bridge/bridge.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/you/.orca/discord-bridge/bridge.log</string>
+</dict>
+</plist>

@@ -1,0 +1,12 @@
+[Unit]
+Description=Orca Discord Bridge
+
+[Service]
+ExecStart=/absolute/path/to/node /absolute/path/to/orca-discord-bridge/src/service.ts
+Environment=ORCA_DISCORD_CONFIG=%h/.orca/discord-bridge/config.json
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

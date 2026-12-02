@@ -2,11 +2,16 @@
   "channelId": "100000000000000001",
   "ownerId": "100000000000000002",
   "botAddress": "bot:your-orca-bot-id",
-  "socketPath": "/Users/you/.orca/discord-bridge/run/bridge.sock",
-  "tokenItem": "Orca Discord bridge token",
-  "signingKeyItem": "Orca Discord bridge signing key",
-  "publicKeyPath": "/Users/you/.orca/discord-bridge/public.pem",
-  "orcaPath": "/Users/you/.local/bin/orca",
+  "socketPath": "/home/you/.orca/discord-bridge/run/bridge.sock",
+  "publicKeyPath": "/home/you/.orca/discord-bridge/public.pem",
+  "orcaPath": "/home/you/.local/bin/orca",
   "audit": true,
-  "keychainAccount": "orca-discord"
+  "tokenSource": {
+    "type": "env",
+    "name": "ORCA_DISCORD_TOKEN"
+  },
+  "signingKeySource": {
+    "type": "file",
+    "path": "/home/you/.orca/discord-bridge/signing.key"
+  }
 }

@@ -1,10 +1,9 @@
-/** Discord Gateway and owner-only socket service. Trusts the login Keychain and local Orca, and validates Discord interactions before signing. */
-import { execFile, spawnSync } from 'node:child_process';
+/** Discord Gateway and owner-only socket service. Trusts the configured secrets and local Orca, and validates Discord interactions before signing. */
+import { execFile } from 'node:child_process';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { chmodSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -14,6 +13,7 @@ import {
 import { renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
 import { publishThread, ThreadMessageError } from './threads.ts';
+import { readSecret } from './secrets.ts';
 import { currentAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
 
@@ -21,17 +21,7 @@ const cfg = loadConfig();
 process.umask(0o077);
 const db = openStore(storePath(cfg, 'cards.sqlite'));
 const drop = privateDirectory(storePath(cfg, 'receipts'));
-function readSecret(name: string) {
-  const result = spawnSync('/usr/bin/security', [
-    'find-generic-password', '-w', '-a', cfg.keychainAccount, '-s', name,
-    join(homedir(), 'Library', 'Keychains', 'login.keychain-db'),
-  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 });
-  if (result.status !== 0 || !result.stdout?.trim()) {
-    throw new Error(`Cannot read Keychain item ${name}`);
-  }
-  return result.stdout.trim();
-}
-const key = createPrivateKey({ key: Buffer.from(readSecret(cfg.signingKeyItem), 'base64'), format: 'der', type: 'pkcs8' });
+const key = createPrivateKey({ key: Buffer.from(readSecret(cfg.signingKeySource, 'signing key'), 'base64'), format: 'der', type: 'pkcs8' });
 if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 signing key');
 if (!createPublicKey(key).equals(createPublicKey(readFileSync(cfg.publicKeyPath)))) {
   throw new Error('Signing key does not match the configured public key');
@@ -205,7 +195,7 @@ server.listen(cfg.socketPath, () => chmodSync(cfg.socketPath, 0o600));
 void deliver();
 setInterval(() => void deliver(), 15_000).unref();
 try {
-  await client.login(readSecret(cfg.tokenItem));
+  await client.login(readSecret(cfg.tokenSource, 'Discord token'));
 } catch {
   console.error('Discord login failed');
   process.exit(1);
