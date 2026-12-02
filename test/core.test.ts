@@ -1,0 +1,71 @@
+import { strict as assert } from 'node:assert';
+import { generateKeyPairSync } from 'node:crypto';
+import { test } from 'node:test';
+import { askHash, lifetime, openStore, recordClick, requestId, verifyReceipt, type Card, type Click } from '../src/core.ts';
+
+function fixture() {
+  const db = openStore(':memory:');
+  const verifier = openStore(':memory:');
+  const key = generateKeyPairSync('ed25519');
+  const policy = { ownerId: '100000000000000001', channelId: '100000000000000002' };
+  const time = Date.now();
+  const card: Card = {
+    request: requestId(), item: '42', askHash: askHash('Restart?'), title: 'Restart?',
+    description: 'Approval request', otherUrl: 'https://example.com/items/42',
+    expires: time + lifetime, audit: true, app: '100000000000000003',
+    guild: '100000000000000004', message: '100000000000000005',
+  };
+  db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(card.request, JSON.stringify(card));
+  const click: Click = {
+    ...card, choice: 'hold', user: policy.ownerId, channel: policy.channelId,
+    interaction: '100000000000000006',
+  };
+  const record = (overrides = {}, now = time) =>
+    recordClick(db, { ...click, ...overrides }, policy, key.privateKey, false, now);
+  const receipt = () => String(db.prepare('SELECT receipt FROM cards').get()?.receipt);
+  return { card, policy, time, key, verifier, record, receipt };
+}
+
+test('owner decision is signed, inherits audit mode and can only be used once', () => {
+  const f = fixture();
+  const decision = f.record();
+  assert.equal(decision.audit, true);
+  assert.equal(decision.choice, 'hold');
+  assert.throws(() => f.record(), /already decided/);
+  const verify = () => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.time);
+  assert.deepEqual(verify(), decision);
+  assert.throws(verify, /already used/);
+});
+
+test('another user or mismatched Discord card cannot claim a request', () => {
+  const f = fixture();
+  assert.throws(() => f.record({ user: '100000000000000000' }), /Not allowed/);
+  assert.throws(() => f.record({ channel: '100000000000000007' }), /Not allowed/);
+  for (const changes of [
+    { message: '100000000000000007' }, { guild: '100000000000000007' },
+    { app: '100000000000000007' }, { title: 'Changed' }, { description: 'Changed' },
+    { otherUrl: 'https://example.com/changed' },
+  ]) assert.throws(() => f.record(changes), /does not match/);
+  assert.throws(() => f.record({ request: requestId() }), /unavailable/);
+  assert.throws(() => f.record({ choice: 'other' }), /Invalid button/);
+  assert.equal(f.record().choice, 'hold');
+});
+
+test('card and receipt expire at the deadline', () => {
+  const f = fixture();
+  assert.throws(() => f.record({}, f.card.expires), /expired/);
+  f.record({}, f.card.expires - 1);
+  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.card.expires), /expired/);
+});
+
+test('wrong signing key and tampered payload fail without consuming the receipt', () => {
+  const f = fixture();
+  f.record();
+  const wrongKey = generateKeyPairSync('ed25519').publicKey;
+  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), wrongKey, f.policy, f.time), /signature/);
+  const modified = JSON.parse(f.receipt());
+  const payload = JSON.parse(Buffer.from(modified.payload, 'base64url').toString('utf8'));
+  modified.payload = Buffer.from(JSON.stringify({ ...payload, choice: 'approve', audit: false })).toString('base64url');
+  assert.throws(() => verifyReceipt(f.verifier, JSON.stringify(modified), f.key.publicKey, f.policy, f.time), /signature/);
+  assert.equal(verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.time).choice, 'hold');
+});

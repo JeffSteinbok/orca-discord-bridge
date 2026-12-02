@@ -1,0 +1,11 @@
+{
+  "name": "orca-discord-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24.4" },
+  "bin": { "orca-discord": "./src/cli.ts" },
+  "scripts": { "check": "tsc --noEmit && node --test test/*.test.ts" },
+  "dependencies": { "discord.js": "^14.26.0" },
+  "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0" }
+}

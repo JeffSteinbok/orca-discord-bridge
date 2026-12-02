@@ -1,0 +1,100 @@
+import { createHash, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+export const lifetime = 30 * 60 * 1000;
+const domain = 'orca-discord-approval/v1\n';
+export const requestId = () => randomBytes(16).toString('hex');
+export const askHash = (ask: string) => createHash('sha256').update(ask).digest('hex');
+
+export type Choice = 'approve' | 'hold';
+export type Card = {
+  request: string; item: string; askHash: string; title: string; description: string;
+  otherUrl: string; app: string; guild: string; message: string; expires: number; audit: boolean;
+};
+export type Click = {
+  request: string; choice: string; app: string; guild: string; channel: string;
+  message: string; user: string; interaction: string; title: string; description: string;
+  otherUrl: string;
+};
+type Policy = { channelId: string; ownerId: string };
+export type Receipt = {
+  v: 1; request: string; item: string; askHash: string; choice: Choice;
+  app: string; guild: string; channel: string; message: string; user: string;
+  interaction: string; time: number; expires: number; audit: boolean;
+};
+
+// Fixed field order, UTF-8, compact JSON and integer millisecond timestamps.
+function canonical(p: Receipt) {
+  return JSON.stringify({
+    v: p.v, request: p.request, item: p.item, askHash: p.askHash, choice: p.choice,
+    app: p.app, guild: p.guild, channel: p.channel, message: p.message, user: p.user,
+    interaction: p.interaction, time: p.time, expires: p.expires, audit: p.audit,
+  });
+}
+const snowflake = (value: string) => typeof value === 'string' && /^\d{17,20}$/.test(value);
+export const itemNumber = (value: string) => typeof value === 'string' && /^[1-9]\d{0,14}$/.test(value);
+export const isRequest = (value: string) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+const isChoice = (value: string): value is Choice => value === 'approve' || value === 'hold';
+
+export function openStore(path: string) {
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS cards (
+      request TEXT PRIMARY KEY, card TEXT NOT NULL, receipt TEXT, delivered INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS consumed (
+      request TEXT PRIMARY KEY, interaction TEXT UNIQUE NOT NULL
+    );
+  `);
+  return db;
+}
+
+export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key: KeyObject, audit: boolean, now: number) {
+  if (click.user !== policy.ownerId || click.channel !== policy.channelId) throw new Error('Not allowed');
+  if (!isRequest(click.request) || !isChoice(click.choice)) throw new Error('Invalid button');
+  const row = db.prepare('SELECT card, receipt FROM cards WHERE request = ?').get(click.request);
+  if (!row || row.receipt) throw new Error('Card unavailable or already decided');
+  const card: Card = JSON.parse(String(row.card));
+  if (now >= card.expires) throw new Error('Card expired');
+  if (card.app !== click.app || card.guild !== click.guild || card.message !== click.message ||
+      card.title !== click.title || card.description !== click.description || card.otherUrl !== click.otherUrl) {
+    throw new Error('Card does not match');
+  }
+  const receipt: Receipt = {
+    v: 1, request: card.request, item: card.item, askHash: card.askHash, choice: click.choice,
+    app: card.app, guild: card.guild, channel: click.channel, message: card.message,
+    user: click.user, interaction: click.interaction, time: now, expires: card.expires, audit: audit || card.audit,
+  };
+  const payload = canonical(receipt);
+  const sig = sign(null, Buffer.from(domain + payload), key).toString('base64url');
+  const envelope = JSON.stringify({ payload: Buffer.from(payload).toString('base64url'), sig });
+  const result = db.prepare('UPDATE cards SET receipt = ? WHERE request = ? AND receipt IS NULL')
+    .run(envelope, card.request);
+  if (result.changes !== 1) throw new Error('Card already decided');
+  return receipt;
+}
+
+export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject, policy: Policy, now: number): Receipt {
+  if (envelope.length > 8192 || key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid receipt');
+  const { payload, sig } = JSON.parse(envelope);
+  if (typeof payload !== 'string' || !/^[\w-]+$/.test(payload) ||
+      typeof sig !== 'string' || !/^[\w-]{86}$/.test(sig)) throw new Error('Invalid envelope');
+  const raw = Buffer.from(payload, 'base64url').toString('utf8');
+  if (!verify(null, Buffer.from(domain + raw), key, Buffer.from(sig, 'base64url'))) {
+    throw new Error('Invalid signature');
+  }
+  const p: Receipt = JSON.parse(raw);
+  if (raw !== canonical(p) || p.v !== 1 || !isRequest(p.request) || !itemNumber(p.item) ||
+      !/^[a-f0-9]{64}$/.test(p.askHash) || !isChoice(p.choice) || typeof p.audit !== 'boolean' ||
+      ![p.app, p.guild, p.channel, p.message, p.user, p.interaction].every(snowflake) ||
+      p.channel !== policy.channelId || p.user !== policy.ownerId ||
+      !Number.isSafeInteger(p.time) || !Number.isSafeInteger(p.expires) || p.time > now ||
+      now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetime) {
+    throw new Error('Invalid or expired receipt');
+  }
+  if (db.prepare('INSERT OR IGNORE INTO consumed VALUES (?, ?)').run(p.request, p.interaction).changes !== 1) {
+    throw new Error('Receipt already used');
+  }
+  return p;
+}

@@ -1,0 +1,12 @@
+{
+  "channelId": "100000000000000001",
+  "ownerId": "100000000000000002",
+  "botAddress": "bot:your-orca-bot-id",
+  "socketPath": "/Users/you/.orca/discord-bridge/run/bridge.sock",
+  "tokenItem": "Orca Discord bridge token",
+  "signingKeyItem": "Orca Discord bridge signing key",
+  "publicKeyPath": "/Users/you/.orca/discord-bridge/public.pem",
+  "keychainReader": "/Users/you/git/orca-discord-bridge/keychain-reader",
+  "orcaPath": "/Users/you/.local/bin/orca",
+  "audit": true
+}
