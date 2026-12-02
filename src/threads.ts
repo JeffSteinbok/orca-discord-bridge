@@ -34,10 +34,19 @@ export async function publishThread(
     return thread.id;
   }
 
+  const thread = await publicThread(threadId, channelId, fetchChannel);
+  return (await thread.send(message)).id;
+}
+
+export async function publicThread(
+  threadId: unknown,
+  channelId: string,
+  fetchChannel: (id: string) => Promise<Channel | null>,
+) {
   if (typeof threadId !== 'string' || !/^\d{17,20}$/.test(threadId)) throw new Error('Invalid thread ID');
   const thread = await fetchChannel(threadId);
   if (thread?.type !== ChannelType.PublicThread || thread.parentId !== channelId) {
     throw new Error('Expected a public thread in the configured channel');
   }
-  return (await thread.send(message)).id;
+  return thread;
 }

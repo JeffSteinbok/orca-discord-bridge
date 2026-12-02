@@ -38,6 +38,7 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 | `thread --name 'Item #42' --text 'Starting the review'` | Create a public thread and print its ID |
 | `post --thread THREAD_ID --text 'Review complete'` | Post to a public thread in the configured channel |
 | `card --item 42` | Read the pending Orca ask and post its approval card |
+| `card --item 42 --thread THREAD_ID --notify-text 'Needs you: review item #42'` | Post the approval card in an existing public thread and optionally post a short link in the configured channel |
 | `card ./card.json` | Post a card with custom context or an HTTPS item link |
 | `verify /absolute/path/to/receipts/REQUEST_ID.json` | Consume a valid receipt and print the verified decision as JSON |
 

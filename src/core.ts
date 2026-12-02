@@ -13,7 +13,7 @@ export const askHash = (ask: string) => createHash('sha256').update(ask).digest(
 export type Choice = 'approve' | 'hold';
 export type AskRevision = { server: string; item: string; askEventId: string; askHash: string };
 export type Card = AskRevision & {
-  request: string; title: string; description: string;
+  request: string; channel?: string; parentChannel?: string; title: string; description: string;
   otherUrl: string; app: string; guild: string; message: string; expires: number; audit: boolean;
 };
 export type Click = {
@@ -25,7 +25,7 @@ type Policy = { channelId: string; ownerId: string };
 export type Receipt = AskRevision & {
   v: 2; request: string; choice: Choice;
   app: string; guild: string; channel: string; message: string; user: string;
-  interaction: string; time: number; expires: number; audit: boolean;
+  interaction: string; thread?: string; time: number; expires: number; audit: boolean;
 };
 
 // Fixed field order, UTF-8, compact JSON and integer millisecond timestamps.
@@ -34,7 +34,7 @@ function canonical(p: Receipt) {
     v: p.v, request: p.request, server: p.server, item: p.item, askEventId: p.askEventId,
     askHash: p.askHash, choice: p.choice,
     app: p.app, guild: p.guild, channel: p.channel, message: p.message, user: p.user,
-    interaction: p.interaction, time: p.time, expires: p.expires, audit: p.audit,
+    interaction: p.interaction, thread: p.thread, time: p.time, expires: p.expires, audit: p.audit,
   });
 }
 const snowflake = (value: string) => typeof value === 'string' && /^\d{17,20}$/.test(value);
@@ -66,11 +66,13 @@ export function openStore(path: string) {
 
 /** Bind an owner click to its stored card and atomically save the signed receipt. */
 export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key: KeyObject, audit: boolean, now: number) {
-  if (click.user !== policy.ownerId || click.channel !== policy.channelId) throw new Error('Not allowed');
+  if (click.user !== policy.ownerId) throw new Error('Not allowed');
   if (!isRequest(click.request) || !isChoice(click.choice)) throw new Error('Invalid button');
   const row = db.prepare('SELECT card, receipt FROM cards WHERE request = ?').get(click.request);
   if (!row || row.receipt) throw new Error('Card unavailable or already decided');
   const card: Card = JSON.parse(String(row.card));
+  if (click.channel !== (card.channel ?? policy.channelId) ||
+      (card.parentChannel ?? click.channel) !== policy.channelId) throw new Error('Not allowed');
   if (!isServer(card.server) || !isEvent(card.askEventId)) throw new Error('Card has no Orca ask revision');
   if (now >= card.expires) throw new Error('Card expired');
   if (card.app !== click.app || card.guild !== click.guild || card.message !== click.message ||
@@ -80,8 +82,9 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
   const receipt: Receipt = {
     v: 2, request: card.request, server: card.server, item: card.item, askEventId: card.askEventId,
     askHash: card.askHash, choice: click.choice,
-    app: card.app, guild: card.guild, channel: click.channel, message: card.message,
-    user: click.user, interaction: click.interaction, time: now, expires: card.expires, audit: audit || card.audit,
+    app: card.app, guild: card.guild, channel: policy.channelId, message: card.message,
+    user: click.user, interaction: click.interaction,
+    ...(card.parentChannel === undefined ? {} : { thread: click.channel }), time: now, expires: card.expires, audit: audit || card.audit,
   };
   const payload = canonical(receipt);
   const sig = sign(null, Buffer.from(domain + payload), key).toString('base64url');
@@ -109,6 +112,7 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
       !isServer(p.server) || !isEvent(p.askEventId) ||
       !/^[a-f0-9]{64}$/.test(p.askHash) || !isChoice(p.choice) || typeof p.audit !== 'boolean' ||
       ![p.app, p.guild, p.channel, p.message, p.user, p.interaction].every(snowflake) ||
+      (p.thread !== undefined && (!snowflake(p.thread) || p.thread === p.channel)) ||
       p.channel !== policy.channelId || p.user !== policy.ownerId ||
       !Number.isSafeInteger(p.time) || !Number.isSafeInteger(p.expires) || p.time > now ||
       now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetime) {
