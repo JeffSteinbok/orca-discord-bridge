@@ -1,7 +1,9 @@
+/** Read-only adapter for the trusted local Orca CLI. Extracts a snapshot of the current ask revision. */
 import { execFileSync } from 'node:child_process';
 import { askHash, isEvent, isServer, type AskRevision } from './core.ts';
 
-export function currentAsk(orcaPath: string, item: string): AskRevision {
+/** Read the current pending question, including choices in Orca’s canonical text. */
+export function pendingAsk(orcaPath: string, item: string) {
   let response;
   try {
     response = JSON.parse(execFileSync(orcaPath, [
@@ -17,5 +19,12 @@ export function currentAsk(orcaPath: string, item: string): AskRevision {
       current?.status !== 'needs_you' || !isEvent(question?.eventId) || typeof question.text !== 'string') {
     throw new Error('Item has no verifiable pending Orca ask');
   }
-  return { server, item, askEventId: question.eventId, askHash: askHash(question.text) };
+  const revision: AskRevision = { server, item, askEventId: question.eventId, askHash: askHash(question.text) };
+  const title = typeof current.title === 'string' && current.title.trim() ? current.title.trim() : 'Pending approval';
+  return { revision, title: title.slice(0, 220), text: question.text as string };
+}
+
+/** Return the binding used to match cards and receipts to a pending ask. */
+export function currentAsk(orcaPath: string, item: string): AskRevision {
+  return pendingAsk(orcaPath, item).revision;
 }

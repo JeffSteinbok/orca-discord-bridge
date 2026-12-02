@@ -1,9 +1,13 @@
+/** Card binding, Ed25519 receipts and SQLite replay protection. Validates untrusted input against local policy, state and the pinned key. */
 import { createHash, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
+/** Maximum card and receipt lifetime in milliseconds. */
 export const lifetime = 30 * 60 * 1000;
 const domain = 'orca-discord-approval/v2\n';
+/** Generate a cryptographically random ID for a new card. */
 export const requestId = () => randomBytes(16).toString('hex');
+/** Hash the exact Orca question text, including its rendered choices. */
 export const askHash = (ask: string) => createHash('sha256').update(ask).digest('hex');
 
 export type Choice = 'approve' | 'hold';
@@ -34,13 +38,18 @@ function canonical(p: Receipt) {
   });
 }
 const snowflake = (value: string) => typeof value === 'string' && /^\d{17,20}$/.test(value);
+/** Recognize a positive Orca item number supported by the bridge. */
 export const itemNumber = (value: string) => typeof value === 'string' && /^[1-9]\d{0,14}$/.test(value);
+/** Recognize the lowercase hexadecimal card ID format. */
 export const isRequest = (value: string) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+/** Recognize an Orca runtime UUID. */
 export const isServer = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+/** Recognize an Orca item event identifier. */
 export const isEvent = (value: unknown): value is string => typeof value === 'string' && /^e[1-9]\d*$/.test(value);
 const isChoice = (value: string): value is Choice => value === 'approve' || value === 'hold';
 
+/** Open SQLite and initialize the card outbox and receipt replay tables. */
 export function openStore(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`
@@ -55,6 +64,7 @@ export function openStore(path: string) {
   return db;
 }
 
+/** Bind an owner click to its stored card and atomically save the signed receipt. */
 export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key: KeyObject, audit: boolean, now: number) {
   if (click.user !== policy.ownerId || click.channel !== policy.channelId) throw new Error('Not allowed');
   if (!isRequest(click.request) || !isChoice(click.choice)) throw new Error('Invalid button');
@@ -82,6 +92,7 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
   return receipt;
 }
 
+/** Verify a signed receipt against the current ask and consume it exactly once. */
 export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject, policy: Policy,
   getCurrentAsk: (item: string) => AskRevision, clock = Date.now): Receipt {
   if (envelope.length > 8192 || key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid receipt');

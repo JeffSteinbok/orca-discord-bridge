@@ -1,3 +1,10 @@
 node_modules/
-/keychain-reader
+.DS_Store
+.env
+.env.*
 /config.json
+/keychain-reader
+*.log
+*.pem
+*.sqlite
+*.sqlite-*

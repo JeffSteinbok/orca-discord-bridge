@@ -3,9 +3,27 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=24.4" },
-  "bin": { "orca-discord": "./src/cli.ts" },
-  "scripts": { "check": "tsc --noEmit && node --test test/*.test.ts" },
-  "dependencies": { "discord.js": "^14.26.0" },
-  "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0" }
+  "engines": {
+    "node": ">=24.4"
+  },
+  "bin": {
+    "orca-discord": "./src/cli.ts"
+  },
+  "scripts": {
+    "check": "npm run typecheck && npm test",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "discord.js": "^14.26.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "description": "Post Orca notices and collect signed Discord decisions with a local macOS bridge.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JeffSteinbok/orca-discord-bridge.git"
+  }
 }

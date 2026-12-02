@@ -1,8 +1,10 @@
-import { execFile, execFileSync } from 'node:child_process';
+/** Discord Gateway and owner-only socket service. Trusts the login Keychain and local Orca, and validates Discord interactions before signing. */
+import { execFile, spawnSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { chmodSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -17,22 +19,33 @@ const cfg = loadConfig();
 process.umask(0o077);
 const db = openStore(storePath(cfg, 'cards.sqlite'));
 const drop = privateDirectory(storePath(cfg, 'receipts'));
-const readSecret = (name: string) => execFileSync(cfg.keychainReader, [name], { encoding: 'utf8' }).trim();
+function readSecret(name: string) {
+  const result = spawnSync('/usr/bin/security', [
+    'find-generic-password', '-w', '-a', cfg.keychainAccount, '-s', name,
+    join(homedir(), 'Library', 'Keychains', 'login.keychain-db'),
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 });
+  if (result.status !== 0 || !result.stdout?.trim()) {
+    throw new Error(`Cannot read Keychain item ${name}`);
+  }
+  return result.stdout.trim();
+}
 const key = createPrivateKey({ key: Buffer.from(readSecret(cfg.signingKeyItem), 'base64'), format: 'der', type: 'pkcs8' });
 if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 signing key');
 if (!createPublicKey(key).equals(createPublicKey(readFileSync(cfg.publicKeyPath)))) {
   throw new Error('Signing key does not match the configured public key');
 }
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+client.once(Events.ClientReady, ready => console.info('Discord connected as', ready.user.id));
 const prefix = 'orca:v1:';
 const allowedMentions = { parse: [] as [] };
 
 function buttons(request: string, url: string, decided = false) {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(prefix + request + ':approve').setLabel('Approve').setStyle(ButtonStyle.Success).setDisabled(decided),
     new ButtonBuilder().setCustomId(prefix + request + ':hold').setLabel('Hold').setStyle(ButtonStyle.Secondary).setDisabled(decided),
-    new ButtonBuilder().setURL(url).setLabel('Other').setStyle(ButtonStyle.Link),
   );
+  if (url) row.addComponents(new ButtonBuilder().setURL(url).setLabel('Other').setStyle(ButtonStyle.Link));
+  return row;
 }
 
 async function codingChannel() {
@@ -55,7 +68,7 @@ async function publish(input: Record<string, unknown>) {
     typeof v === 'string' && /^https:\/\/[^\s<>]+$/i.test(v) && v.length <= 512 && URL.canParse(v);
   if (input.command !== 'card' || typeof item !== 'string' || !itemNumber(item) ||
       !isEvent(askEventId) || !validText(title, 220) || !validText(ask, 1500) || !validText(why, 750) ||
-      !validUrl(itemUrl) || !Array.isArray(links) || links.length > 3 || !links.every(validUrl)) {
+      (itemUrl !== undefined && !validUrl(itemUrl)) || !Array.isArray(links) || links.length > 3 || !links.every(validUrl)) {
     throw new Error('Invalid card input');
   }
   const revision = currentAsk(cfg.orcaPath, item);
@@ -65,14 +78,16 @@ async function publish(input: Record<string, unknown>) {
   const channel = await codingChannel();
   const request = requestId();
   const heading = `Item #${item} · ${title}`;
-  const description = [ask, `Why: ${why}`, ...[itemUrl, ...links].map(url => `<${url}>`)].join('\n\n');
+  const otherUrl = itemUrl ?? '';
+  const itemReference = otherUrl ? `<${otherUrl}>` : `Open item #${item} in Orca`;
+  const description = [ask, `Why: ${why}`, itemReference, ...links.map(url => `<${url}>`)].join('\n\n');
   if (description.length > 4096) throw new Error('Card description too long');
   const message = await channel.send({
     embeds: [{ title: heading, description, footer: { text: cfg.audit ? 'Audit · 30 minutes' : 'Expires in 30 minutes' } }],
-    components: [buttons(request, itemUrl)], allowedMentions,
+    components: [buttons(request, otherUrl)], allowedMentions,
   });
   const card: Card = {
-    ...revision, request, title: heading, description, otherUrl: itemUrl,
+    ...revision, request, title: heading, description, otherUrl,
     app: client.application!.id, guild: channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(request, JSON.stringify(card));
@@ -90,11 +105,10 @@ client.on(Events.InteractionCreate, async interaction => {
   const embed = interaction.message.embeds[0];
   const [row] = interaction.message.components;
   const components = row?.type === ComponentType.ActionRow ? row.components : [];
+  if (interaction.message.components.length !== 1) return reject('Invalid card');
   const other = components[2];
-  if (other?.type !== ComponentType.Button || !other.url || interaction.message.components.length !== 1) {
-    return reject('Invalid card');
-  }
-  const expected = buttons(request, other.url).toJSON().components;
+  const otherUrl = other?.type === ComponentType.Button ? other.url ?? '' : '';
+  const expected = buttons(request, otherUrl).toJSON().components;
   if (components.length !== expected.length || !components.every((button, i) => {
     const spec = expected[i];
     return button.type === ComponentType.Button && button.style === spec.style &&
@@ -108,13 +122,13 @@ client.on(Events.InteractionCreate, async interaction => {
       request, choice, app: interaction.applicationId, guild: interaction.guildId,
       channel: interaction.channelId, message: interaction.message.id, user: interaction.user.id,
       interaction: interaction.id, title: embed?.title ?? '', description: embed?.description ?? '',
-      otherUrl: other.url,
+      otherUrl,
     }, cfg, key, cfg.audit, Date.now());
   } catch {
     return reject('Card unavailable, changed, expired, or already decided');
   }
   await interaction.update({
-    components: [buttons(request, other.url, true)],
+    components: [buttons(request, otherUrl, true)],
     embeds: [{ title: embed.title!, description: embed.description!,
       footer: { text: `${decision.audit ? 'Audit · ' : ''}${decision.choice === 'approve' ? 'Approved' : 'Held'}` } }],
   }).catch(() => reject('Decision recorded. The card could not be updated.'));
@@ -134,9 +148,14 @@ async function deliver() {
         writeFileSync(path + '.tmp', String(row.receipt) + '\n', { mode: 0o600 });
         renameSync(path + '.tmp', path);
         if (Date.now() < card.expires) {
+          // Reuse one Orca mutation UUID if delivery succeeds but its response is lost.
+          const mailRequest = card.request.replace(
+            /^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5',
+          );
           await promisify(execFile)(cfg.orcaPath, [
-            'orchestration', 'send', '--environment', 'local', '--to', cfg.botAddress,
+            'orchestration', 'send', '--environment', 'local', '--from', 'discord-bridge', '--to', cfg.botAddress,
             '--type', 'status', '--item', card.item, '--subject', 'Discord decision receipt',
+            '--retry-request', mailRequest,
             '--body', `Verify the local receipt before use: ${path}`,
           ], { timeout: 10_000 });
         }
