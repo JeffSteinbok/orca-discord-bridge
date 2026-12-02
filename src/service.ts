@@ -12,7 +12,7 @@ import {
 } from 'discord.js';
 import { renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
-import { publishThread, ThreadMessageError } from './threads.ts';
+import { publicThread, publishThread, ThreadMessageError } from './threads.ts';
 import { readSecret } from './secrets.ts';
 import { currentAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
@@ -56,7 +56,7 @@ async function publish(input: Record<string, unknown>) {
     }
     return (await (await codingChannel()).send({ content: input.text, allowedMentions })).id;
   }
-  const { item, askEventId, title, ask, why, itemUrl, links = [] } = input;
+  const { item, askEventId, title, ask, why, itemUrl, links = [], thread, notifyText } = input;
   const validText = (v: unknown, max: number): v is string =>
     typeof v === 'string' && !!v.trim() && v.length <= max;
   const validUrl = (v: unknown): v is string =>
@@ -66,11 +66,16 @@ async function publish(input: Record<string, unknown>) {
       (itemUrl !== undefined && !validUrl(itemUrl)) || !Array.isArray(links) || links.length > 3 || !links.every(validUrl)) {
     throw new Error('Invalid card input');
   }
+  if (notifyText !== undefined &&
+      (thread === undefined || !validText(notifyText, 500) || /[\r\n\u2028\u2029]/.test(notifyText))) {
+    throw new Error('Notification must be one line of 1–500 characters for a thread card');
+  }
   const revision = currentAsk(cfg.orcaPath, item);
   if (revision.askEventId !== askEventId || revision.askHash !== askHash(ask)) {
     throw new Error('Card does not match the current pending Orca ask');
   }
-  const channel = await codingChannel();
+  const parent = await codingChannel();
+  const channel = thread === undefined ? parent : await publicThread(thread, parent.id, id => client.channels.fetch(id));
   const request = requestId();
   const heading = `Item #${item} · ${title}`;
   const otherUrl = itemUrl ?? '';
@@ -81,11 +86,22 @@ async function publish(input: Record<string, unknown>) {
     components: [buttons(request, otherUrl)], allowedMentions,
   });
   const card: Card = {
-    ...revision, request, title: heading, description, otherUrl,
+    ...revision, request, channel: channel.id, parentChannel: thread === undefined ? undefined : parent.id,
+    title: heading, description, otherUrl,
     app: client.application!.id, guild: channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(request, JSON.stringify(card));
-  return { request, server: card.server, item, askEventId, message: message.id, expires: card.expires };
+  let notified: boolean | undefined;
+  if (typeof notifyText === 'string') {
+    try {
+      await parent.send({ content: `${notifyText} <${message.url}>`, allowedMentions });
+      notified = true;
+    } catch {
+      console.error('Card posted but notification could not be confirmed', request);
+      notified = false;
+    }
+  }
+  return { notified, ...(thread === undefined ? {} : { url: message.url }), request, server: card.server, item, askEventId, message: message.id, expires: card.expires };
 }
 
 client.on(Events.InteractionCreate, async interaction => {
