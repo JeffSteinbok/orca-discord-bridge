@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
 import { askHash, lifetime, openStore, recordClick, requestId, verifyReceipt, type Card, type Click } from '../src/core.ts';
 
-function fixture(thread?: string) {
+function fixture(thread?: string, options?: string[]) {
   const db = openStore(':memory:');
   const verifier = openStore(':memory:');
   const key = generateKeyPairSync('ed25519');
@@ -12,7 +12,7 @@ function fixture(thread?: string) {
   const time = Date.now();
   const card: Card = {
     ...(thread ? { channel: thread, parentChannel: policy.channelId } : {}),
-    request: requestId(), item: '42', server: '00000000-0000-4000-8000-000000000001', askEventId: 'e2580', askHash: askHash('Restart?'), title: 'Restart?',
+    options, request: requestId(), item: '42', server: '00000000-0000-4000-8000-000000000001', askEventId: 'e2580', askHash: askHash('Restart?'), title: 'Restart?',
     description: 'Approval request', otherUrl: 'https://example.com/items/42',
     expires: time + lifetime, audit: true, app: '100000000000000003',
     guild: '100000000000000004', message: '100000000000000005',
@@ -100,4 +100,16 @@ test('a thread card binds to its exact destination and signs a receipt scoped to
   const verify = () => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.time);
   assert.deepEqual(verify(), decision);
   assert.throws(verify, /already used/);
+});
+
+test('custom option index and full label are signed and verified', () => {
+  const f = fixture(undefined, ['Yes, build it', 'Not now']);
+  assert.throws(() => f.record({ choice: '2' }), /Invalid button/);
+  assert.throws(() => f.record({ choice: 'approve' }), /Invalid button/);
+  const decision = f.record({ choice: '1' });
+  assert.equal(decision.optionIndex, 1);
+  assert.equal(decision.optionLabel, 'Not now');
+  assert.equal(decision.choice, undefined);
+  assert.deepEqual(verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy,
+    f.getCurrentAsk, () => f.time), decision);
 });

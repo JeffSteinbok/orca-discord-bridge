@@ -1,5 +1,6 @@
 /** Read-only adapter for the trusted local Orca CLI. Extracts a snapshot of the current ask revision. */
 import { execFileSync } from 'node:child_process';
+import { splitAsk } from './card-body.ts';
 import { askHash, isEvent, isServer, type AskRevision } from './core.ts';
 
 /** Read the current pending question, including choices in Orca’s canonical text. */
@@ -20,8 +21,20 @@ export function pendingAsk(orcaPath: string, item: string) {
     throw new Error('Item has no verifiable pending Orca ask');
   }
   const revision: AskRevision = { server, item, askEventId: question.eventId, askHash: askHash(question.text) };
-  const title = typeof current.title === 'string' && current.title.trim() ? current.title.trim() : 'Pending approval';
-  return { revision, title: title.slice(0, 220), text: question.text as string };
+  const event = Array.isArray(response.result.events)
+    ? response.result.events.find((entry: { id?: string }) => entry.id === question.eventId)
+    : undefined;
+  const questions = event?.data?.ask?.questions;
+  const rendered = splitAsk(question.text);
+  const selected = Array.isArray(questions)
+    ? questions.find(entry => typeof entry?.prompt === 'string' && entry.prompt.trim() === rendered.question)
+    : undefined;
+  const context = event?.data?.ask?.context;
+  const structured = selected ? { prompt: selected.prompt as string, context: typeof context === 'string' ? context : undefined } : undefined;
+  const options: string[] = Array.isArray(selected?.options)
+    ? selected.options.map((option: { label?: unknown }) => option?.label).filter((label: unknown): label is string => typeof label === 'string' && !!label.trim())
+    : rendered.options;
+  return { revision, text: question.text as string, structured, options };
 }
 
 /** Return the binding used to match cards and receipts to a pending ask. */

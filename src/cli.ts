@@ -18,12 +18,13 @@ try {
   const [,, ...cardOptions] = args;
   const thread = cardOptions[0] === '--thread' ? cardOptions[1] : undefined;
   const notification = cardOptions.slice(2);
+  const threadName = cardOptions[0] === '--thread-name' && cardOptions.length === 2 ? cardOptions[1] : undefined;
   const cardItem = command === 'card' && args[0] === '--item' && itemNumber(args[1]) &&
-    (cardOptions.length === 0 || (thread && /^\d{17,20}$/.test(thread) &&
+    (cardOptions.length === 0 || threadName || (thread && /^\d{17,20}$/.test(thread) &&
       (notification.length === 0 || (notification.length === 2 && notification[0] === '--notify-text'))));
   const verify = command === 'verify' && args.length === 1;
   if (!post && !threadPost && !threadCreate && !cardFile && !cardItem && !verify) {
-    throw new Error('Usage: orca-discord post [--thread <id>] --text <text> | thread --name <name> --text <text> | card --item <number> [--thread <id> [--notify-text <text>]] | card <card.json> | verify <receipt.json>');
+    throw new Error('Usage: orca-discord post [--thread <id>] --text <text> | thread --name <name> --text <text> | card --item <number> [--thread <id> | --thread-name <name>] | card <card.json> | verify <receipt.json>');
   }
   const cfg = loadConfig();
   if (command === 'verify') {
@@ -46,9 +47,8 @@ try {
     } else if (threadCreate) {
       payload = { command, name: args[1], text: args[3] };
     } else if (cardItem) {
-      const { revision, title, text } = pendingAsk(cfg.orcaPath, args[1]);
-      payload = { command, item: revision.item, askEventId: revision.askEventId, title, ask: text,
-        why: 'A decision is pending in Orca.', thread, notifyText: notification[1] };
+      const { revision, text } = pendingAsk(cfg.orcaPath, args[1]);
+      payload = { command, item: revision.item, askEventId: revision.askEventId, ask: text, thread, threadName };
     } else {
       payload = { ...JSON.parse(readFileSync(args[0], 'utf8')), command };
     }

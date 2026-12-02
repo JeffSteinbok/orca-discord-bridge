@@ -9,10 +9,20 @@ export class ThreadMessageError extends Error {
   }
 }
 
+export async function startThread(channel: Pick<TextChannel, 'send' | 'threads'>, name: string, content: string) {
+  const starter = await channel.send({ content, allowedMentions: { parse: [] } });
+  try {
+    return await channel.threads.create({ name, startMessage: starter.id });
+  } catch (error) {
+    await starter.delete().catch(() => {});
+    throw error;
+  }
+}
+
 export async function publishThread(
   input: Record<string, unknown>,
   channelId: string,
-  codingChannel: () => Promise<Pick<TextChannel, 'threads'>>,
+  codingChannel: () => Promise<Pick<TextChannel, 'send' | 'threads'>>,
   fetchChannel: (id: string) => Promise<Channel | null>,
 ) {
   const { text, name, thread: threadId } = input;
@@ -25,7 +35,7 @@ export async function publishThread(
       throw new Error('Thread name must contain 1–100 characters');
     }
     const channel = await codingChannel();
-    const thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
+    const thread = await startThread(channel, name, name);
     try {
       await thread.send(message);
     } catch (error) {

@@ -10,11 +10,11 @@ import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ComponentType,
   Events, GatewayIntentBits, MessageFlags,
 } from 'discord.js';
-import { renderCardBody } from './card-body.ts';
+import { fallbackOptions, renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
-import { publicThread, publishThread, ThreadMessageError } from './threads.ts';
+import { publicThread, publishThread, startThread, ThreadMessageError } from './threads.ts';
 import { readSecret } from './secrets.ts';
-import { currentAsk } from './orca.ts';
+import { pendingAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
 
 const cfg = loadConfig();
@@ -31,13 +31,25 @@ client.once(Events.ClientReady, ready => console.info('Discord connected as', re
 const prefix = 'orca:v1:';
 const allowedMentions = { parse: [] as [] };
 
-function buttons(request: string, url: string, decided = false) {
+function buttons(request: string, url: string, options?: string[], decided = false) {
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(prefix + request + ':approve').setLabel('Approve').setStyle(ButtonStyle.Success).setDisabled(decided),
-    new ButtonBuilder().setCustomId(prefix + request + ':hold').setLabel('Hold').setStyle(ButtonStyle.Secondary).setDisabled(decided),
+    (options ?? fallbackOptions).map((label, index) =>
+      new ButtonBuilder()
+        .setCustomId(prefix + request + ':' + (options ? index : label.toLowerCase()))
+        .setLabel(clip(label, 80))
+        .setStyle(index === 0 ? ButtonStyle.Success : ButtonStyle.Secondary)
+        .setDisabled(decided)),
   );
-  if (url) row.addComponents(new ButtonBuilder().setURL(url).setLabel('Other').setStyle(ButtonStyle.Link));
-  return row;
+  if (!url) return [row];
+  const other = new ButtonBuilder().setURL(url).setLabel(options ? 'Other: open in Orca' : 'Other').setStyle(ButtonStyle.Link);
+  return row.components.length < 5
+    ? [row.addComponents(other)]
+    : [row, new ActionRowBuilder<ButtonBuilder>().addComponents(other)];
+}
+
+function clip(text: string, max: number) {
+  if (text.length <= max) return text;
+  return text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
 }
 
 async function codingChannel() {
@@ -56,52 +68,61 @@ async function publish(input: Record<string, unknown>) {
     }
     return (await (await codingChannel()).send({ content: input.text, allowedMentions })).id;
   }
-  const { item, askEventId, title, ask, why, itemUrl, links = [], thread, notifyText } = input;
+  const { item, askEventId, ask, why, itemUrl, links = [], thread, threadName } = input;
   const validText = (v: unknown, max: number): v is string =>
     typeof v === 'string' && !!v.trim() && v.length <= max;
   const validUrl = (v: unknown): v is string =>
     typeof v === 'string' && /^https:\/\/[^\s<>]+$/i.test(v) && v.length <= 512 && URL.canParse(v);
   if (input.command !== 'card' || typeof item !== 'string' || !itemNumber(item) ||
-      !isEvent(askEventId) || !validText(title, 220) || !validText(ask, 1500) || !validText(why, 750) ||
+      !isEvent(askEventId) || !validText(ask, 6000) || (why !== undefined && !validText(why, 750)) ||
       (itemUrl !== undefined && !validUrl(itemUrl)) || !Array.isArray(links) || links.length > 3 || !links.every(validUrl)) {
     throw new Error('Invalid card input');
   }
-  if (notifyText !== undefined &&
-      (thread === undefined || !validText(notifyText, 500) || /[\r\n\u2028\u2029]/.test(notifyText))) {
-    throw new Error('Notification must be one line of 1–500 characters for a thread card');
+  if (threadName !== undefined && (thread !== undefined || !validText(threadName, 100))) {
+    throw new Error('New thread name must contain 1–100 characters');
   }
-  const revision = currentAsk(cfg.orcaPath, item);
+  const { revision, structured, options: askOptions } = pendingAsk(cfg.orcaPath, item);
   if (revision.askEventId !== askEventId || revision.askHash !== askHash(ask)) {
     throw new Error('Card does not match the current pending Orca ask');
   }
+  const { question, description } = renderCardBody(ask, structured, why, links);
+  if (!question || description.length > 4096) throw new Error('Invalid card embed');
+  const heading = clip(question, 256);
+  const notice = `🔔 Needs you · Item #${item}: ${clip(question.replace(/\s+/g, ' '), 400)}`;
   const parent = await codingChannel();
-  const channel = thread === undefined ? parent : await publicThread(thread, parent.id, id => client.channels.fetch(id));
+  const channel = typeof threadName === 'string'
+    ? await startThread(parent, threadName, notice)
+    : thread === undefined ? parent : await publicThread(thread, parent.id, id => client.channels.fetch(id));
+  const inThread = channel.id !== parent.id;
   const request = requestId();
-  const heading = `Item #${item} · ${title}`;
   const otherUrl = itemUrl ?? '';
-  const description = renderCardBody(item, ask, why, otherUrl, links);
-  if (description.length > 4096) throw new Error('Card description too long');
+  const fallback = askOptions.length === 0;
+  const options = fallback ? fallbackOptions : askOptions.slice(0, 5);
   const message = await channel.send({
-    embeds: [{ title: heading, description, footer: { text: cfg.audit ? 'Audit · 30 minutes' : 'Expires in 30 minutes' } }],
-    components: [buttons(request, otherUrl)], allowedMentions,
+    embeds: [{ title: heading, description: description || undefined, footer: { text: `Orca item #${item}` } }],
+    components: buttons(request, otherUrl, options), allowedMentions,
+  }).catch(error => {
+    if (threadName !== undefined) throw new ThreadMessageError(channel.id, error);
+    throw error;
   });
   const card: Card = {
-    ...revision, request, channel: channel.id, parentChannel: thread === undefined ? undefined : parent.id,
-    title: heading, description, otherUrl,
+    ...revision, request, channel: channel.id, parentChannel: inThread ? parent.id : undefined,
+    title: heading, description, otherUrl, options, fallback,
     app: client.application!.id, guild: channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(request, JSON.stringify(card));
   let notified: boolean | undefined;
-  if (typeof notifyText === 'string') {
+  const pointer = thread === undefined ? undefined : `${notice} → <#${channel.id}>`;
+  if (pointer) {
     try {
-      await parent.send({ content: `${notifyText} <${message.url}>`, allowedMentions });
+      await parent.send({ content: pointer, allowedMentions });
       notified = true;
     } catch {
       console.error('Card posted but notification could not be confirmed', request);
       notified = false;
     }
   }
-  return { notified, ...(thread === undefined ? {} : { url: message.url }), request, server: card.server, item, askEventId, message: message.id, expires: card.expires };
+  return { notified, ...(notified === false ? { pointer } : {}), url: message.url, ...(inThread ? { thread: channel.id } : {}), request, server: card.server, item, askEventId, message: message.id, expires: card.expires };
 }
 
 client.on(Events.InteractionCreate, async interaction => {
@@ -113,19 +134,23 @@ client.on(Events.InteractionCreate, async interaction => {
     return reject('Invalid card');
   }
   const embed = interaction.message.embeds[0];
-  const [row] = interaction.message.components;
-  const components = row?.type === ComponentType.ActionRow ? row.components : [];
-  if (interaction.message.components.length !== 1) return reject('Invalid card');
-  const other = components[2];
-  const otherUrl = other?.type === ComponentType.Button ? other.url ?? '' : '';
-  const expected = buttons(request, otherUrl).toJSON().components;
-  if (components.length !== expected.length || !components.every((button, i) => {
-    const spec = expected[i];
-    return button.type === ComponentType.Button && button.style === spec.style &&
-      button.label === ('label' in spec ? spec.label : null) && !button.disabled &&
-      button.customId === ('custom_id' in spec ? spec.custom_id : null) &&
-      button.url === ('url' in spec ? spec.url : null);
+  const stored = db.prepare('SELECT card FROM cards WHERE request = ?').get(request ?? '');
+  if (!stored) return reject('Card unavailable');
+  const card: Card = JSON.parse(String(stored.card));
+  const expected = buttons(request, card.otherUrl, card.options);
+  const rows = interaction.message.components;
+  if (rows.length !== expected.length || !rows.every((row, i) => {
+    const specs = expected[i].toJSON().components;
+    return row.type === ComponentType.ActionRow && row.components.length === specs.length &&
+      row.components.every((button, j) => {
+        const spec = specs[j];
+        return button.type === ComponentType.Button && button.style === spec.style &&
+          button.label === ('label' in spec ? spec.label : null) && !button.disabled &&
+          button.customId === ('custom_id' in spec ? spec.custom_id : null) &&
+          button.url === ('url' in spec ? spec.url : null);
+      });
   })) return reject('Invalid card');
+  const { otherUrl } = card;
   let decision;
   try {
     decision = recordClick(db, {
@@ -138,9 +163,10 @@ client.on(Events.InteractionCreate, async interaction => {
     return reject('Card unavailable, changed, expired, or already decided');
   }
   await interaction.update({
-    components: [buttons(request, otherUrl, true)],
-    embeds: [{ title: embed.title!, description: embed.description!,
-      footer: { text: `${decision.audit ? 'Audit · ' : ''}${decision.choice === 'approve' ? 'Approved' : 'Held'}` } }],
+    components: buttons(request, otherUrl, card.options, true),
+    embeds: [{ title: card.title, description: card.description || undefined,
+      footer: { text: `Orca item #${card.item} · ${decision.audit ? 'Audit · ' : ''}${clip(decision.optionLabel ?? (decision.choice === 'approve' ? 'Approved' : 'Held'), 80)}` } }],
+
   }).catch(() => reject('Decision recorded. The card could not be updated.'));
   void deliver();
 });
