@@ -81,6 +81,12 @@ node --input-type=module -e '
 
 Create the signing item the same way, using the configured `signingKeyItem` and the same account. Paste the generated key at the hidden password prompt and clear the clipboard with `pbcopy </dev/null`. Keep the login Keychain unlocked while the service runs.
 
+### Upgrading an existing installation
+
+Older configs omit `keychainAccount`. The bridge uses the macOS username when that field is absent. If you followed the original example and saved both entries under `orca-discord`, set `"keychainAccount": "orca-discord"` explicitly. Remove the old `keychainReader` field.
+
+With the bridge stopped, check that `/usr/bin/security find-generic-password -w -a ACCOUNT -s SERVICE ~/Library/Keychains/login.keychain-db >/dev/null` succeeds for both configured services. If the original custom reader’s access rules prevent this, use Keychain Access to copy the existing value and create a fresh item under a new service name with `security add-generic-password -a ACCOUNT -s NEW_SERVICE -T /usr/bin/security -w`. Paste at the hidden prompt, clear the clipboard, and update the corresponding service field in the config. Keep the existing signing value and public pin together. At startup the bridge checks that the private key matches the pin before accepting requests.
+
 For an interactive smoke test, run `node src/service.ts`. The service and CLI read `~/.orca/discord-bridge/config.json` by default. Set `ORCA_DISCORD_CONFIG` to override that path. For a LaunchAgent under `~/Library/LaunchAgents`, use an absolute Node path and absolute `src/service.ts` path in `ProgramArguments`. Set `ORCA_DISCORD_CONFIG` in `EnvironmentVariables` to the absolute config path. Use a unique label, `RunAtLoad`, and `KeepAlive`. Stop the interactive instance before loading the LaunchAgent. Bootstrap the plist in the logged-in user's `gui/$(id -u)` domain.
 
 ## CLI and Orca handoff

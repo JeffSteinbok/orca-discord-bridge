@@ -1,6 +1,6 @@
 /** Configuration and private state paths. The macOS account owns the configuration and bridge state. */
 import { readFileSync, mkdirSync, lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 
 export type Config = {
@@ -13,6 +13,7 @@ export type Config = {
 export function loadConfig(): Config {
   const path = process.env.ORCA_DISCORD_CONFIG ?? join(homedir(), '.orca', 'discord-bridge', 'config.json');
   const cfg: Config = JSON.parse(readFileSync(path, 'utf8'));
+  if (!Object.hasOwn(cfg, 'keychainAccount')) cfg.keychainAccount = userInfo().username;
   for (const key of ['socketPath', 'publicKeyPath', 'orcaPath'] as const) {
     if (typeof cfg[key] !== 'string' || !isAbsolute(cfg[key])) throw new Error(`Invalid ${key}`);
   }
