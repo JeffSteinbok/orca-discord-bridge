@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "typescript": "^5.9.0"
+    "typescript": "^7.0.2"
   },
   "description": "Discord task posts and signed owner-approval buttons for Orca bots.",
   "repository": {
