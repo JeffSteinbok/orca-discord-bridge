@@ -1,3 +1,4 @@
+/** Unit tests for card binding and receipt verification with in-memory state and ephemeral signing keys. */
 import { strict as assert } from 'node:assert';
 import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';

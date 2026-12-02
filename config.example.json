@@ -6,7 +6,7 @@
   "tokenItem": "Orca Discord bridge token",
   "signingKeyItem": "Orca Discord bridge signing key",
   "publicKeyPath": "/Users/you/.orca/discord-bridge/public.pem",
-  "keychainReader": "/Users/you/git/orca-discord-bridge/keychain-reader",
   "orcaPath": "/Users/you/.local/bin/orca",
-  "audit": true
+  "audit": true,
+  "keychainAccount": "orca-discord"
 }

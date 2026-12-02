@@ -1,15 +1,21 @@
 #!/usr/bin/env node
+/** Local CLI for card submission and receipt verification. Trusts the configured local Orca runtime and pinned signing key. */
 import { createPublicKey } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { loadConfig, storePath } from './config.ts';
-import { currentAsk } from './orca.ts';
-import { openStore, verifyReceipt } from './core.ts';
+import { currentAsk, pendingAsk } from './orca.ts';
+import { itemNumber, openStore, verifyReceipt } from './core.ts';
 
 try {
   const [command, ...args] = process.argv.slice(2);
-  if (!['post', 'card', 'verify'].includes(command) || args.length !== 1) {
-    throw new Error('Usage: orca-discord post <text> | card <card.json> | verify <receipt.json>');
+  const post = command === 'post' &&
+    ((args.length === 1 && args[0] !== '--text') || (args.length === 2 && args[0] === '--text'));
+  const cardFile = command === 'card' && args.length === 1 && args[0] !== '--item';
+  const cardItem = command === 'card' && args.length === 2 && args[0] === '--item' && itemNumber(args[1]);
+  const verify = command === 'verify' && args.length === 1;
+  if (!post && !cardFile && !cardItem && !verify) {
+    throw new Error('Usage: orca-discord post --text <text> | card --item <number> | card <card.json> | verify <receipt.json>');
   }
   const cfg = loadConfig();
   if (command === 'verify') {
@@ -24,9 +30,17 @@ try {
       db.close();
     }
   } else {
-    const body = JSON.stringify(command === 'post'
-      ? { command, text: args[0] }
-      : { ...JSON.parse(readFileSync(args[0], 'utf8')), command });
+    let payload;
+    if (post) {
+      payload = { command, text: args.at(-1) };
+    } else if (cardItem) {
+      const { revision, title, text } = pendingAsk(cfg.orcaPath, args[1]);
+      payload = { command, item: revision.item, askEventId: revision.askEventId, title, ask: text,
+        why: 'A decision is pending in Orca.' };
+    } else {
+      payload = { ...JSON.parse(readFileSync(args[0], 'utf8')), command };
+    }
+    const body = JSON.stringify(payload);
     if (Buffer.byteLength(body) > 8192) throw new Error('Request too large');
     const result = await new Promise((resolve, reject) => {
       const req = request({ socketPath: cfg.socketPath, method: 'POST', path: '/',
