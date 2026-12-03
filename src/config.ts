@@ -4,8 +4,11 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { SecretSource } from './secrets.ts';
 
-export type Config = {
-  channelId: string; ownerId: string; botAddress: string; socketPath: string;
+export type Delivery = { delivery: 'channel'; channelId: string } |
+  { delivery: 'dm'; channelId?: string };
+
+export type Config = Delivery & {
+  ownerId: string; botAddress: string; socketPath: string;
   tokenSource: SecretSource; signingKeySource: SecretSource; publicKeyPath: string;
   orcaPath: string; audit: boolean;
 };
@@ -39,17 +42,20 @@ function secretSource(cfg: Record<string, unknown>, field: string, legacyItem: s
 /** Read the bridge configuration and validate paths and identifiers. */
 export function loadConfig(): Config {
   const path = process.env.ORCA_DISCORD_CONFIG ?? join(homedir(), '.orca', 'discord-bridge', 'config.json');
-  const cfg: Config = JSON.parse(readFileSync(path, 'utf8'));
+  const cfg = JSON.parse(readFileSync(path, 'utf8'));
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error('Invalid bridge config');
   for (const key of ['socketPath', 'publicKeyPath', 'orcaPath'] as const) {
     if (typeof cfg[key] !== 'string' || !isAbsolute(cfg[key])) throw new Error(`Invalid ${key}`);
   }
+  const delivery = Object.hasOwn(cfg, 'delivery') ? cfg.delivery : 'channel';
+  const validId = (value: unknown) => typeof value === 'string' && /^\d{17,20}$/.test(value);
   const socketLimit = process.platform === 'linux' ? 107 : 103;
-  if (Buffer.byteLength(cfg.socketPath) > socketLimit || !/^\d{17,20}$/.test(cfg.channelId) ||
-      !/^\d{17,20}$/.test(cfg.ownerId) || !/^bot:[\w-]+$/.test(cfg.botAddress) ||
+  if (Buffer.byteLength(cfg.socketPath) > socketLimit || (delivery !== 'channel' && delivery !== 'dm') ||
+      ((delivery === 'channel' || cfg.channelId !== undefined) && !validId(cfg.channelId)) ||
+      !validId(cfg.ownerId) || !/^bot:[\w-]+$/.test(cfg.botAddress) ||
       typeof cfg.audit !== 'boolean') throw new Error('Invalid bridge config');
   return {
-    ...cfg,
+    ...cfg, delivery,
     tokenSource: secretSource(cfg, 'tokenSource', 'tokenItem'),
     signingKeySource: secretSource(cfg, 'signingKeySource', 'signingKeyItem'),
   };

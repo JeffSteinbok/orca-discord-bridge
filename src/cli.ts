@@ -11,8 +11,9 @@ try {
   const [command, ...args] = process.argv.slice(2);
   const post = command === 'post' &&
     ((args.length === 1 && args[0] !== '--text') || (args.length === 2 && args[0] === '--text'));
+  const dm = command === 'dm' && args.length === 2 && args[0] === '--text';
   const threadPost = command === 'post' && args.length === 4 && args[0] === '--thread' &&
-    /^\d{17,20}$/.test(args[1]) && args[2] === '--text';
+    args[2] === '--text';
   const threadCreate = command === 'thread' && args.length === 4 && args[0] === '--name' && args[2] === '--text';
   const cardFile = command === 'card' && args.length === 1 && args[0] !== '--item';
   const [,, ...cardOptions] = args;
@@ -23,8 +24,8 @@ try {
     (cardOptions.length === 0 || threadName || (thread && /^\d{17,20}$/.test(thread) &&
       (notification.length === 0 || (notification.length === 2 && notification[0] === '--notify-text'))));
   const verify = command === 'verify' && args.length === 1;
-  if (!post && !threadPost && !threadCreate && !cardFile && !cardItem && !verify) {
-    throw new Error('Usage: orca-discord post [--thread <id>] --text <text> | thread --name <name> --text <text> | card --item <number> [--thread <id> | --thread-name <name>] | card <card.json> | verify <receipt.json>');
+  if (!post && !dm && !threadPost && !threadCreate && !cardFile && !cardItem && !verify) {
+    throw new Error('Usage: orca-discord post [--thread <key-or-id>] --text <text> | dm --text <text> | thread --name <name> --text <text> | card --item <number> [--thread <id> | --thread-name <name>] | card <card.json> | verify <receipt.json>');
   }
   const cfg = loadConfig();
   if (command === 'verify') {
@@ -40,7 +41,7 @@ try {
     }
   } else {
     let payload;
-    if (post) {
+    if (post || dm) {
       payload = { command, text: args.at(-1) };
     } else if (threadPost) {
       payload = { command, thread: args[1], text: args[3] };

@@ -8,11 +8,13 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ComponentType,
-  Events, GatewayIntentBits, MessageFlags,
+  Events, GatewayIntentBits, MessageFlags, Partials,
 } from 'discord.js';
 import { fallbackOptions, renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
-import { publicThread, publishThread, startThread, ThreadMessageError } from './threads.ts';
+import { ThreadMessageError } from './threads.ts';
+import { allowedMentions, destinations } from './delivery.ts';
+import { forwardDm } from './inbound.ts';
 import { readSecret } from './secrets.ts';
 import { pendingAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
@@ -26,10 +28,15 @@ if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 si
 if (!createPublicKey(key).equals(createPublicKey(readFileSync(cfg.publicKeyPath)))) {
   throw new Error('Signing key does not match the configured public key');
 }
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages],
+  partials: [Partials.Channel],
+});
+client.on(Events.MessageCreate, message => {
+  void forwardDm(message, cfg).catch(() => console.error('Could not forward or acknowledge Discord DM', message.id));
+});
 client.once(Events.ClientReady, ready => console.info('Discord connected as', ready.user.id));
 const prefix = 'orca:v1:';
-const allowedMentions = { parse: [] as [] };
 
 function buttons(request: string, url: string, options?: string[], decided = false) {
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -52,21 +59,18 @@ function clip(text: string, max: number) {
   return text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
 }
 
-async function codingChannel() {
-  const channel = await client.channels.fetch(cfg.channelId);
+async function guildChannel(id: string) {
+  const channel = await client.channels.fetch(id);
   if (channel?.type !== ChannelType.GuildText) throw new Error('Expected a guild text channel');
   return channel;
 }
 
+const delivery = destinations(cfg, guildChannel, () => client.users.createDM(cfg.ownerId),
+  id => client.channels.fetch(id));
+
 async function publish(input: Record<string, unknown>) {
-  if (input.command === 'thread' || (input.command === 'post' && input.thread !== undefined)) {
-    return publishThread(input, cfg.channelId, codingChannel, id => client.channels.fetch(id));
-  }
-  if (input.command === 'post') {
-    if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 500) {
-      throw new Error('Post must contain 1–500 characters');
-    }
-    return (await (await codingChannel()).send({ content: input.text, allowedMentions })).id;
+  if (input.command === 'post' || input.command === 'thread' || input.command === 'dm') {
+    return delivery.post(input);
   }
   const { item, askEventId, ask, why, itemUrl, links = [], thread, threadName } = input;
   const validText = (v: unknown, max: number): v is string =>
@@ -89,10 +93,7 @@ async function publish(input: Record<string, unknown>) {
   if (!question || description.length > 4096) throw new Error('Invalid card embed');
   const heading = clip(question, 256);
   const notice = `🔔 Needs you · Item #${item}: ${clip(question.replace(/\s+/g, ' '), 400)}`;
-  const parent = await codingChannel();
-  const channel = typeof threadName === 'string'
-    ? await startThread(parent, threadName, notice)
-    : thread === undefined ? parent : await publicThread(thread, parent.id, id => client.channels.fetch(id));
+  const { parent, channel } = await delivery.cardDestination(thread, threadName, notice);
   const inThread = channel.id !== parent.id;
   const request = requestId();
   const otherUrl = itemUrl ?? '';
@@ -102,17 +103,17 @@ async function publish(input: Record<string, unknown>) {
     embeds: [{ title: heading, description: description || undefined, footer: { text: `Orca item #${item}` } }],
     components: buttons(request, otherUrl, options), allowedMentions,
   }).catch(error => {
-    if (threadName !== undefined) throw new ThreadMessageError(channel.id, error);
+    if (inThread && threadName !== undefined) throw new ThreadMessageError(channel.id, error);
     throw error;
   });
   const card: Card = {
     ...revision, request, channel: channel.id, parentChannel: inThread ? parent.id : undefined,
     title: heading, description, otherUrl, options, fallback,
-    app: client.application!.id, guild: channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
+    app: client.application!.id, guild: channel.type === ChannelType.DM ? null : channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(request, JSON.stringify(card));
   let notified: boolean | undefined;
-  const pointer = thread === undefined ? undefined : `${notice} → <#${channel.id}>`;
+  const pointer = !inThread || thread === undefined ? undefined : `${notice} → <#${channel.id}>`;
   if (pointer) {
     try {
       await parent.send({ content: pointer, allowedMentions });
@@ -130,7 +131,7 @@ client.on(Events.InteractionCreate, async interaction => {
   const reject = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
   if (interaction.user.id !== cfg.ownerId) return reject('Not allowed');
   const [, , request, choice, extra] = interaction.customId.split(':');
-  if (extra !== undefined || !interaction.guildId || interaction.message.author.id !== client.user?.id) {
+  if (extra !== undefined || interaction.message.author.id !== client.user?.id) {
     return reject('Invalid card');
   }
   const embed = interaction.message.embeds[0];

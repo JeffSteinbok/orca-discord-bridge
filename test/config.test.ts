@@ -23,6 +23,7 @@ test('legacy example config defaults to the macOS account and preserves the sign
     }
     assert.equal(config.publicKeyPath, '/Users/you/.orca/discord-bridge/public.pem');
     assert.equal(config.audit, true);
+    assert.equal(config.delivery, 'channel');
   } finally {
     if (previous === undefined) delete process.env.ORCA_DISCORD_CONFIG;
     else process.env.ORCA_DISCORD_CONFIG = previous;
@@ -58,4 +59,12 @@ test('explicit sources override legacy settings independently', (t) => {
   const example = JSON.parse(readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
   writeFileSync(path, JSON.stringify(example));
   assert.deepEqual(loadConfig().signingKeySource, example.signingKeySource);
+
+  const { channelId, ...withoutChannel } = example;
+  writeFileSync(path, JSON.stringify({ ...withoutChannel, delivery: 'dm' }));
+  assert.equal(loadConfig().delivery, 'dm');
+  writeFileSync(path, JSON.stringify({ ...withoutChannel, delivery: 'channel' }));
+  assert.throws(loadConfig, /Invalid bridge config/);
+  writeFileSync(path, JSON.stringify({ ...example, delivery: null }));
+  assert.throws(loadConfig, /Invalid bridge config/);
 });

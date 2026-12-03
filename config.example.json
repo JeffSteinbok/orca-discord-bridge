@@ -1,4 +1,5 @@
 {
+  "delivery": "channel",
   "channelId": "100000000000000001",
   "ownerId": "100000000000000002",
   "botAddress": "bot:your-orca-bot-id",

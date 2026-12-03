@@ -15,17 +15,17 @@ export type AskRevision = { server: string; item: string; askEventId: string; as
 export type Card = AskRevision & {
   request: string; channel?: string; parentChannel?: string; title: string; description: string;
   options?: string[]; fallback?: boolean;
-  otherUrl: string; app: string; guild: string; message: string; expires: number; audit: boolean;
+  otherUrl: string; app: string; guild: string | null; message: string; expires: number; audit: boolean;
 };
 export type Click = {
-  request: string; choice: string; app: string; guild: string; channel: string;
+  request: string; choice: string; app: string; guild: string | null; channel: string;
   message: string; user: string; interaction: string; title: string; description: string;
   otherUrl: string;
 };
-type Policy = { channelId: string; ownerId: string };
+type Policy = { delivery?: 'channel' | 'dm'; channelId?: string; ownerId: string };
 export type Receipt = AskRevision & {
   v: 2; request: string; choice?: Choice; optionIndex?: number; optionLabel?: string;
-  app: string; guild: string; channel: string; message: string; user: string;
+  app: string; guild: string | null; channel: string; message: string; user: string;
   interaction: string; thread?: string; time: number; expires: number; audit: boolean;
 };
 
@@ -72,8 +72,11 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
   const row = db.prepare('SELECT card, receipt FROM cards WHERE request = ?').get(click.request);
   if (!row || row.receipt) throw new Error('Card unavailable or already decided');
   const card: Card = JSON.parse(String(row.card));
-  if (click.channel !== (card.channel ?? policy.channelId) ||
-      (card.parentChannel ?? click.channel) !== policy.channelId) throw new Error('Not allowed');
+  const parent = card.guild === null ? card.channel : policy.channelId;
+  if (!parent || click.channel !== (card.channel ?? parent) ||
+      (card.guild === null
+        ? policy.delivery !== 'dm' || card.parentChannel !== undefined
+        : (card.parentChannel ?? click.channel) !== parent)) throw new Error('Not allowed');
   if (!isServer(card.server) || !isEvent(card.askEventId)) throw new Error('Card has no Orca ask revision');
   if (now >= card.expires) throw new Error('Card expired');
   if (card.app !== click.app || card.guild !== click.guild || card.message !== click.message ||
@@ -91,7 +94,7 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
     askHash: card.askHash,
     ...(choice === undefined ? {} : { choice }),
     ...(optionLabel === undefined ? {} : { optionIndex, optionLabel }),
-    app: card.app, guild: card.guild, channel: policy.channelId, message: card.message,
+    app: card.app, guild: card.guild, channel: parent, message: card.message,
     user: click.user, interaction: click.interaction,
     ...(card.parentChannel === undefined ? {} : { thread: click.channel }), time: now, expires: card.expires, audit: audit || card.audit,
   };
@@ -125,9 +128,11 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
         : !Number.isInteger(p.optionIndex) || p.optionIndex < 0 || p.optionIndex > 4 ||
           typeof p.optionLabel !== 'string' || !p.optionLabel.trim()) ||
       typeof p.audit !== 'boolean' ||
-      ![p.app, p.guild, p.channel, p.message, p.user, p.interaction].every(snowflake) ||
+      ![p.app, p.channel, p.message, p.user, p.interaction].every(snowflake) ||
+      (p.guild === null ? policy.delivery !== 'dm' || p.thread !== undefined
+        : !snowflake(p.guild) || p.channel !== policy.channelId) ||
       (p.thread !== undefined && (!snowflake(p.thread) || p.thread === p.channel)) ||
-      p.channel !== policy.channelId || p.user !== policy.ownerId ||
+      p.user !== policy.ownerId ||
       !Number.isSafeInteger(p.time) || !Number.isSafeInteger(p.expires) || p.time > now ||
       now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetime) {
     throw new Error('Invalid or expired receipt');

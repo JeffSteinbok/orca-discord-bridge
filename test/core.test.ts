@@ -4,22 +4,23 @@ import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
 import { askHash, lifetime, openStore, recordClick, requestId, verifyReceipt, type Card, type Click } from '../src/core.ts';
 
-function fixture(thread?: string, options?: string[]) {
+function fixture(thread?: string, options?: string[], dm?: string) {
   const db = openStore(':memory:');
   const verifier = openStore(':memory:');
   const key = generateKeyPairSync('ed25519');
-  const policy = { ownerId: '100000000000000001', channelId: '100000000000000002' };
+  const policy = { ownerId: '100000000000000001', channelId: '100000000000000002', delivery: dm ? 'dm' as const : 'channel' as const };
   const time = Date.now();
   const card: Card = {
     ...(thread ? { channel: thread, parentChannel: policy.channelId } : {}),
+    ...(dm ? { channel: dm } : {}),
     options, request: requestId(), item: '42', server: '00000000-0000-4000-8000-000000000001', askEventId: 'e2580', askHash: askHash('Restart?'), title: 'Restart?',
     description: 'Approval request', otherUrl: 'https://example.com/items/42',
     expires: time + lifetime, audit: true, app: '100000000000000003',
-    guild: '100000000000000004', message: '100000000000000005',
+    guild: dm ? null : '100000000000000004', message: '100000000000000005',
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(card.request, JSON.stringify(card));
   const click: Click = {
-    ...card, choice: 'hold', user: policy.ownerId, channel: thread ?? policy.channelId,
+    ...card, choice: 'hold', user: policy.ownerId, channel: dm ?? thread ?? policy.channelId,
     interaction: '100000000000000006',
   };
   const record = (overrides = {}, now = time) =>
@@ -112,4 +113,27 @@ test('custom option index and full label are signed and verified', () => {
   assert.equal(decision.choice, undefined);
   assert.deepEqual(verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy,
     f.getCurrentAsk, () => f.time), decision);
+});
+
+test('a DM decision binds the owner and exact DM channel and produces a single-use signed receipt', () => {
+  const dm = '100000000000000009';
+  const f = fixture(undefined, undefined, dm);
+  assert.throws(() => f.record({ user: '100000000000000008' }), /Not allowed/);
+  assert.throws(() => f.record({ channel: f.policy.channelId }), /Not allowed/);
+  assert.throws(() => f.record({ guild: '100000000000000007' }), /does not match/);
+  assert.throws(() => f.record({}, f.card.expires), /expired/);
+
+  const receipt = f.record();
+  assert.equal(receipt.guild, null);
+  assert.equal(receipt.channel, dm);
+  assert.equal(receipt.thread, undefined);
+  assert.throws(() => f.record(), /already decided/);
+
+  const verify = (policy = f.policy, now = f.time, key = f.key.publicKey) =>
+    verifyReceipt(f.verifier, f.receipt(), key, policy, f.getCurrentAsk, () => now);
+  assert.throws(() => verify({ ...f.policy, delivery: 'channel' }), /Invalid/);
+  assert.throws(() => verify(f.policy, f.card.expires), /expired/);
+  assert.throws(() => verify(f.policy, f.time, generateKeyPairSync('ed25519').publicKey), /signature/);
+  assert.deepEqual(verify(), receipt);
+  assert.throws(verify, /already used/);
 });
