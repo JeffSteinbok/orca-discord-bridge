@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js version](https://img.shields.io/badge/Node.js-%3E%3D24.4-339933)](package.json)
 
-Discord task posts and signed owner-approval buttons for Orca bots. The bridge posts notices and approval cards to one Discord channel and sends receipt status back to the Orca item’s chat.
+Discord task posts and signed owner-approval buttons for Orca bots. The bridge posts notices and approval cards to the configured Discord channel or the owner’s DM and sends receipt status back to the Orca item’s chat.
 
 ![Illustrated Discord approval card with Approve, Hold, and Other buttons](docs/images/approval-card.png)
 
@@ -15,7 +15,7 @@ Discord task posts and signed owner-approval buttons for Orca bots. The bridge p
 
 ## How it works
 
-1. Use `post` for task notices and `thread` to group updates in a public thread.
+1. Use `post` for task notices and `thread` to group updates by topic.
 2. Use `card` for a pending Approve/Hold ask. **Other** opens the item link when supplied. Cards without a link show the Orca item number.
 3. The bridge writes the signed receipt locally and sends Orca status mail containing its path. Delivery retries until expiry.
 4. Run `verify` before acting. It checks the signature, expiry, server, item, ask event ID and text hash against the current pending ask. Successful verification consumes the receipt, including in audit mode.
@@ -34,7 +34,8 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 
 | Command | Action |
 | --- | --- |
-| `post --text 'Started item #42'` | Post a notice in the configured channel |
+| `post --text 'Started item #42'` | Post a notice to the configured destination |
+| `dm --text 'Reply from Orca'` | Send a direct message to the configured owner in either delivery mode |
 | `thread --name 'Item #42' --text 'Starting the review'` | Post a starter with the thread name, create a public thread from it, post the update inside, and print the thread ID |
 | `post --thread THREAD_ID --text 'Review complete'` | Post to a public thread in the configured channel |
 | `card --item 42` | Read the pending Orca ask and post its approval card |
@@ -43,11 +44,15 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 | `card ./card.json` | Post a card with custom context or an HTTPS item link |
 | `verify /absolute/path/to/receipts/REQUEST_ID.json` | Consume a valid receipt and print the verified decision as JSON |
 
+Set `delivery` to `"channel"` to enable the public thread behavior above. With `"dm"`, `thread --name 'octo#563' --text 'Start'` sends `[octo#563] Start` and prints the DM message ID. Use `post --thread 'octo#563' --text 'Update'` to reuse the same prefix. An ID can also serve as the prefix key. All card forms go directly to the owner in DM mode, where thread options have no effect.
+
+In either mode, new text DMs from `ownerId` go to `botAddress` as Orca questions with the subject **Discord DM**. The bridge reacts with ✅ after forwarding. It ignores edits, bot messages, and messages from other users.
+
 For `card ./card.json`, supply `item`, `askEventId`, and `ask`. Optional fields include `why`, `itemUrl`, and `links`. Get the current ask event ID and text with `orca bot item show 42 --environment local --json` from `result.item.question.eventId` and `result.item.question.text`.
 
 The embed title shows the question. The description shows its context when distinct from the question. Discord renders the first five Orca options in order as buttons, with labels shortened to 80 characters when needed. Asks without options get Approve and Hold. Supply `itemUrl` to show the Other: open in Orca link.
 
-New signed receipts include the zero-based `optionIndex` and full `optionLabel`. Fallback buttons also retain the legacy `choice` field. Custom choices should be applied according to the bound Orca ask. Audit decisions are observational. The Orca read and SQLite replay check are separate operations, so enforce the reported ask revision when applying a decision. Use Orca to answer the ask. Preserve the bridge's local state across restarts to retain replay protection.
+A DM receipt signs the exact DM channel ID in `channel` and uses `guild: null`. New signed receipts include the zero-based `optionIndex` and full `optionLabel`. Fallback buttons also retain the legacy `choice` field. Custom choices should be applied according to the bound Orca ask. Audit decisions are observational. The Orca read and SQLite replay check are separate operations, so enforce the reported ask revision when applying a decision. Use Orca to answer the ask. Preserve the bridge's local state across restarts to retain replay protection.
 
 ## License
 
