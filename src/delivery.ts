@@ -1,4 +1,4 @@
-import { ChannelType, type Channel, type DMChannel, type TextChannel } from 'discord.js';
+import { ChannelType, DiscordAPIError, RESTJSONErrorCodes, type Channel, type DMChannel, type TextChannel } from 'discord.js';
 import type { Delivery } from './config.ts';
 import { publicThread, publishThread, startThread } from './threads.ts';
 
@@ -32,6 +32,33 @@ export function destinations(
     return (await channel.send({ content, allowedMentions })).id;
   }
 
+  async function reply(input: Record<string, unknown>) {
+    const { to, in: channelId, text } = input;
+    const isId = (value: unknown): value is string => typeof value === 'string' && /^\d{17,20}$/.test(value);
+    if (!cfg.channelId || !isId(to) || (channelId !== undefined && !isId(channelId)) ||
+        typeof text !== 'string' || !text.trim() || text.length > 2000) {
+      throw new Error('Invalid reply target or text');
+    }
+
+    const channel = channelId === cfg.channelId ? await guildChannel(cfg.channelId)
+      : await fetchChannel(channelId ?? to).catch(error => {
+        if (channelId === undefined && error instanceof DiscordAPIError &&
+            error.code === RESTJSONErrorCodes.UnknownChannel) return null;
+        throw error;
+      });
+    const message = { content: text, allowedMentions: { ...allowedMentions, repliedUser: false } };
+    if (channel && (channel.type === ChannelType.PublicThread || channel.type === ChannelType.PrivateThread) &&
+        channel.parentId === cfg.channelId) {
+      return (await channel.send(channelId === undefined ? message : { ...message, reply: { messageReference: to } })).id;
+    }
+    if (channelId !== undefined && channelId !== cfg.channelId) {
+      throw new Error('Expected the configured channel or one of its threads');
+    }
+    const parent = channel?.type === ChannelType.GuildText && channel.id === cfg.channelId
+      ? channel : await guildChannel(cfg.channelId);
+    return (await parent.send({ ...message, reply: { messageReference: to } })).id;
+  }
+
   async function cardDestination(thread: unknown, threadName: unknown, notice: string) {
     const parent = await primary();
     const channel = parent.type === ChannelType.DM ? parent : typeof threadName === 'string'
@@ -40,5 +67,5 @@ export function destinations(
     return { parent, channel };
   }
 
-  return { cardDestination, post };
+  return { cardDestination, post, reply };
 }

@@ -14,7 +14,7 @@ import { fallbackOptions, renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
 import { ThreadMessageError } from './threads.ts';
 import { allowedMentions, destinations } from './delivery.ts';
-import { forwardDm } from './inbound.ts';
+import { forwardDm, forwardGuild } from './inbound.ts';
 import { readSecret } from './secrets.ts';
 import { pendingAsk } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
@@ -29,11 +29,15 @@ if (!createPublicKey(key).equals(createPublicKey(readFileSync(cfg.publicKeyPath)
   throw new Error('Signing key does not match the configured public key');
 }
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages],
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages],
   partials: [Partials.Channel],
 });
 client.on(Events.MessageCreate, message => {
-  void forwardDm(message, cfg).catch(() => console.error('Could not forward or acknowledge Discord DM', message.id));
+  const botId = client.user?.id;
+  const forwarding = message.channel.type === ChannelType.DM
+    ? forwardDm(message, cfg)
+    : botId && forwardGuild(message, cfg, botId);
+  if (forwarding) void forwarding.catch(() => console.error('Could not forward or acknowledge Discord message', message.id));
 });
 client.once(Events.ClientReady, ready => console.info('Discord connected as', ready.user.id));
 const prefix = 'orca:v1:';
@@ -69,6 +73,7 @@ const delivery = destinations(cfg, guildChannel, () => client.users.createDM(cfg
   id => client.channels.fetch(id));
 
 async function publish(input: Record<string, unknown>) {
+  if (input.command === 'reply') return delivery.reply(input);
   if (input.command === 'post' || input.command === 'thread' || input.command === 'dm') {
     return delivery.post(input);
   }
