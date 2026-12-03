@@ -14,6 +14,8 @@ try {
   const dm = command === 'dm' && args.length === 2 && args[0] === '--text';
   const threadPost = command === 'post' && args.length === 4 && args[0] === '--thread' &&
     args[2] === '--text';
+  const reply = command === 'reply' && args[0] === '--to' && args.at(-2) === '--text' &&
+    (args.length === 4 || (args.length === 6 && args[2] === '--in'));
   const threadCreate = command === 'thread' && args.length === 4 && args[0] === '--name' && args[2] === '--text';
   const cardFile = command === 'card' && args.length === 1 && args[0] !== '--item';
   const [,, ...cardOptions] = args;
@@ -24,8 +26,8 @@ try {
     (cardOptions.length === 0 || threadName || (thread && /^\d{17,20}$/.test(thread) &&
       (notification.length === 0 || (notification.length === 2 && notification[0] === '--notify-text'))));
   const verify = command === 'verify' && args.length === 1;
-  if (!post && !dm && !threadPost && !threadCreate && !cardFile && !cardItem && !verify) {
-    throw new Error('Usage: orca-discord post [--thread <key-or-id>] --text <text> | dm --text <text> | thread --name <name> --text <text> | card --item <number> [--thread <id> | --thread-name <name>] | card <card.json> | verify <receipt.json>');
+  if (!post && !dm && !threadPost && !threadCreate && !reply && !cardFile && !cardItem && !verify) {
+    throw new Error('Usage: orca-discord post [--thread <key-or-id>] --text <text> | reply --to <messageId|threadId> [--in <channelId|threadId>] --text <text> | dm --text <text> | thread --name <name> --text <text> | card --item <number> [--thread <id> | --thread-name <name>] | card <card.json> | verify <receipt.json>');
   }
   const cfg = loadConfig();
   if (command === 'verify') {
@@ -43,6 +45,8 @@ try {
     let payload;
     if (post || dm) {
       payload = { command, text: args.at(-1) };
+    } else if (reply) {
+      payload = { command, to: args[1], in: args.length === 6 ? args[3] : undefined, text: args.at(-1) };
     } else if (threadPost) {
       payload = { command, thread: args[1], text: args[3] };
     } else if (threadCreate) {

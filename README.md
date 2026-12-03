@@ -48,6 +48,18 @@ Set `delivery` to `"channel"` to enable the public thread behavior above. With `
 
 In either mode, new text DMs from `ownerId` go to `botAddress` as Orca questions with the subject **Discord DM**. The bridge reacts with ✅ after forwarding. It ignores edits, bot messages, and messages from other users.
 
+When `channelId` is configured, the same owner can explicitly @mention the bot in that channel or any of its threads visible to the bot. The bridge removes its mention, forwards the text as **Discord #coding** with the message link and ID and, in threads, the thread name and ID. The ✅ confirms forwarding. Discord includes content for mentions with the privileged Message Content intent disabled. [Discord Gateway intents](https://docs.discord.com/developers/events/gateway#message-content-intent)
+
+Use the IDs from the forwarded question to answer in Discord.
+
+```sh
+orca-discord reply --to "$message_id" --in "$channel_id" --text "Answer in #coding"
+orca-discord reply --to "$message_id" --in "$thread_id" --text "Answer in the thread"
+orca-discord reply --to "$thread_id" --text "Post a thread update without quoting a message"
+```
+
+With just a message ID, `reply` defaults to the configured channel. Include `--in` for an exact message reply if the message and an attached thread share an ID.
+
 For `card ./card.json`, supply `item`, `askEventId`, and `ask`. Optional fields include `why`, `itemUrl`, and `links`. Get the current ask event ID and text with `orca bot item show 42 --environment local --json` from `result.item.question.eventId` and `result.item.question.text`.
 
 The embed title shows the question. The description shows its context when distinct from the question. Discord renders the first five Orca options in order as buttons, with labels shortened to 80 characters when needed. Asks without options get Approve and Hold. Supply `itemUrl` to show the Other: open in Orca link.
