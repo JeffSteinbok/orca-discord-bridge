@@ -44,7 +44,7 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 | `card ./card.json` | Post a card with custom context or an HTTPS item link |
 | `verify /absolute/path/to/receipts/REQUEST_ID.json` | Consume a valid receipt and print the verified decision as JSON |
 
-Set `delivery` to `"channel"` to enable the public thread behavior above. With `"dm"`, `thread --name 'octo#563' --text 'Start'` sends `[octo#563] Start` and prints the DM message ID. Use `post --thread 'octo#563' --text 'Update'` to reuse the same prefix. An ID can also serve as the prefix key. All card forms go directly to the owner in DM mode, where thread options have no effect.
+Set `delivery` to `"channel"` to enable the public thread behavior above. With `"dm"`, `thread --name 'project#42' --text 'Start'` sends `[project#42] Start` and prints the DM message ID. Use `post --thread 'project#42' --text 'Update'` to reuse the same prefix. An ID can also serve as the prefix key. All card forms go directly to the owner in DM mode, where thread options have no effect.
 
 In either mode, new text DMs from `ownerId` go to `botAddress` as Orca questions with the subject **Discord DM**. The bridge reacts with ✅ after forwarding. It ignores edits, bot messages, and messages from other users.
 
