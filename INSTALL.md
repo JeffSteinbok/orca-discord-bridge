@@ -5,14 +5,14 @@ Install Node.js 24.4+ and Orca on Linux or macOS. From the bridge checkout, run 
 ## Discord Developer Portal
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application**, and name the app. In **General Information**, copy the **Application ID** and leave **Interactions Endpoint URL** blank.
-2. Open **Bot**. Use **Reset Token** to obtain the bot token and store it using your chosen secret source. Leave **Presence Intent**, **Server Members Intent**, **Message Content Intent**, and **Requires OAuth2 Code Grant** off. The service requests Guilds, Guild Messages, and Direct Messages. Discord provides content for DMs and messages that explicitly @mention the bot without the privileged Message Content intent. [Discord Gateway intents](https://docs.discord.com/developers/events/gateway#message-content-intent)
+2. Open **Bot**. Use **Reset Token** to obtain the bot token and store it using your chosen secret source. Leave **Presence Intent**, **Server Members Intent** and **Requires OAuth2 Code Grant** off. The service requests Guilds, Guild Messages, and Direct Messages. Leave **Message Content Intent** off for the default mention-based forwarding. To use `requireMention: false`, enable **Message Content Intent** here on the **Bot** tab. The bridge requests it only in that mode and exits with a setup error if Discord rejects it. [Discord Gateway intents](https://docs.discord.com/developers/events/gateway#message-content-intent)
 3. In **Installation**, enable **Guild Install** only. To use the explicit URL below, set **Install Link** to **None**. Turn **Public Bot** off if only the app owner needs to install it. As the app owner with **Manage Server** on the target server, open this URL with the application ID substituted:
 
    ```text
    https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=274877992000
    ```
 
-   The permission mask grants **View Channel**, **Send Messages**, **Embed Links**, **Read Message History**, **Add Reactions**, and **Send Messages in Threads**. Message buttons and updates to the bridge’s own approval cards require no additional permissions. Select the target server and authorize the bot. Use member-specific channel or category overrides to restrict access to the intended channel and deny **View Channel** elsewhere. [Discord permission bits](https://docs.discord.com/developers/topics/permissions)
+   The permission mask grants **View Channel**, **Send Messages**, **Embed Links**, **Read Message History**, **Add Reactions**, and **Send Messages in Threads**. The acknowledgment uses **Add Reactions** and **Read Message History**. Channel and thread replies use their respective send permissions. Message buttons and updates to the bridge’s own approval cards require no additional permissions. Select the target server and authorize the bot. Use member-specific channel or category overrides to restrict access to the intended channel and deny **View Channel** elsewhere. [Discord permission bits](https://docs.discord.com/developers/topics/permissions)
 4. In Discord, enable **User Settings → Advanced → Developer Mode**. For channel delivery, right-click the target channel and select **Copy Channel ID**. Right-click the owner's account and select **Copy User ID**. Use those IDs as strings in the config.
 
 ## Configuration
@@ -29,9 +29,12 @@ chmod 600 "$HOME/.orca/discord-bridge/config.json"
 | --- | --- |
 | `delivery` | `"channel"` (default) sends notices and cards to the guild. `"dm"` sends them to the owner. |
 | `channelId` | Discord text channel ID, required for channel delivery |
-| `ownerId` | Discord user ID for DM delivery, inbound DMs and guild mentions, and card decisions |
+| `requireMention` | Defaults to `true`. Set to `false` to forward every new owner message in the configured channel and its threads. Requires **Message Content Intent** on the app’s **Bot** tab. |
+| `ackEmoji` | Discord reaction string, defaults to `👀`. The bridge leaves it on the forwarded message. |
+| `typingTimeoutSeconds` | Whole seconds to refresh typing after the latest successful forward in a destination. Defaults to `180`. A successful `reply`, `post`, or `dm` in that destination stops the refreshes. |
+| `ownerId` | Discord user ID for DM delivery, inbound DMs and guild messages, and card decisions |
 | `cardLifetimeHours` | Card and receipt lifetime in hours. Defaults to `0.5` (30 minutes). Must be greater than `0` and at most `336` (14 days). |
-| `botAddress` | Orca bot address for receipt status mail and owner DM or guild mention questions, such as `bot:<id>` |
+| `botAddress` | Orca bot address for receipt status mail and owner DM or guild questions, such as `bot:<id>` |
 | `tokenSource`, `signingKeySource` | Sources for the Discord token and base64-encoded PKCS#8 Ed25519 private key |
 | `socketPath` | Absolute path to the local Unix socket, up to 103 bytes on macOS or 107 bytes on Linux |
 | `publicKeyPath`, `orcaPath` | Absolute paths to the pinned Ed25519 public key and Orca CLI |
@@ -41,7 +44,7 @@ Edit the config with your IDs and absolute paths. Give `socketPath` a dedicated 
 
 Lowering `cardLifetimeHours` can cause clicks on existing cards and verification of existing receipts to be rejected if they exceed the new lifetime. Repost affected cards to request a new decision.
 
-To receive guild mentions and reply in place, set `channelId` even if outbound delivery defaults to DMs. Grant the bot the listed permissions in that channel. For private threads, add the bot to the thread. Ask the owner to @mention the bot with a short question and check for the ✅ and the Orca question.
+To receive guild messages and reply in place, set `channelId` even if outbound delivery defaults to DMs. Grant the bot the listed permissions in that channel. For private threads, add the bot to the thread. Ask the owner to send a short question with an @mention if required. Check for the acknowledgment reaction, typing indicator, and Orca question.
 
 For DM delivery, allow direct messages between the configured owner and the bot. After switching delivery modes, restart the bridge and use `orca-discord post --text "Bridge delivery check"` to verify the destination.
 

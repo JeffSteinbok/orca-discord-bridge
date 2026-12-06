@@ -11,13 +11,14 @@ export function destinations(
   guildChannel: (id: string) => Promise<TextChannel>,
   dmChannel: () => Promise<DMChannel>,
   fetchChannel: (id: string) => Promise<Channel | null>,
+  onPosted?: (channelId: string) => void,
 ) {
   const primary = () => cfg.delivery === 'dm' ? dmChannel() : guildChannel(cfg.channelId);
 
   async function post(input: Record<string, unknown>) {
     const threaded = input.command === 'thread' || input.thread !== undefined;
     if (threaded && input.command !== 'dm' && cfg.delivery === 'channel') {
-      return publishThread(input, cfg.channelId, () => guildChannel(cfg.channelId), fetchChannel);
+      return publishThread(input, cfg.channelId, () => guildChannel(cfg.channelId), fetchChannel, onPosted);
     }
 
     const key = input.command === 'dm' ? undefined : input.command === 'thread' ? input.name : input.thread;
@@ -29,7 +30,9 @@ export function destinations(
     const content = key === undefined ? input.text : `[${key}] ${input.text}`;
     if (content.length > 2000) throw new Error('Message and thread prefix exceed 2000 characters');
     const channel = await (input.command === 'dm' ? dmChannel() : primary());
-    return (await channel.send({ content, allowedMentions })).id;
+    const message = await channel.send({ content, allowedMentions });
+    if (input.command === 'post' || input.command === 'dm') onPosted?.(channel.id);
+    return message.id;
   }
 
   async function reply(input: Record<string, unknown>) {
@@ -49,14 +52,18 @@ export function destinations(
     const message = { content: text, allowedMentions: { ...allowedMentions, repliedUser: false } };
     if (channel && (channel.type === ChannelType.PublicThread || channel.type === ChannelType.PrivateThread) &&
         channel.parentId === cfg.channelId) {
-      return (await channel.send(channelId === undefined ? message : { ...message, reply: { messageReference: to } })).id;
+      const sent = await channel.send(channelId === undefined ? message : { ...message, reply: { messageReference: to } });
+      onPosted?.(channel.id);
+      return sent.id;
     }
     if (channelId !== undefined && channelId !== cfg.channelId) {
       throw new Error('Expected the configured channel or one of its threads');
     }
     const parent = channel?.type === ChannelType.GuildText && channel.id === cfg.channelId
       ? channel : await guildChannel(cfg.channelId);
-    return (await parent.send({ ...message, reply: { messageReference: to } })).id;
+    const sent = await parent.send({ ...message, reply: { messageReference: to } });
+    onPosted?.(parent.id);
+    return sent.id;
   }
 
   async function cardDestination(thread: unknown, threadName: unknown, notice: string) {

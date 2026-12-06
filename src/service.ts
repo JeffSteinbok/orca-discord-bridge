@@ -8,13 +8,14 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   ChannelType, Client,
-  Events, GatewayIntentBits, Partials, Routes,
+  Events, GatewayCloseCodes, Partials, Routes,
 } from 'discord.js';
 import { fallbackOptions, renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
 import { ThreadMessageError } from './threads.ts';
 import { allowedMentions, destinations } from './delivery.ts';
-import { forwardDm, forwardGuild } from './inbound.ts';
+import { forwardDm, forwardGuild, gatewayIntents } from './inbound.ts';
+import { typingIndicators } from './typing.ts';
 import { readSecret } from './secrets.ts';
 import { approvalPrefix, buttons, clip, deliverVerificationFeedback, handleApproval, recoverVerificationFeedback } from './approval-feedback.ts';
 import { pendingAskAsync } from './orca.ts';
@@ -32,14 +33,24 @@ if (!createPublicKey(key).equals(createPublicKey(readFileSync(cfg.publicKeyPath)
   throw new Error('Signing key does not match the configured public key');
 }
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages],
+  intents: gatewayIntents(cfg.requireMention),
   partials: [Partials.Channel],
+});
+const typing = typingIndicators(cfg.typingTimeoutSeconds * 1000);
+function messageContentRejected() {
+  console.error('Discord rejected the Message Content intent (4014). Enable Message Content Intent in the Developer Portal on the Bot tab, or set requireMention to true.');
+  process.exit(1);
+}
+client.on(Events.ShardDisconnect, ({ code }) => {
+  if (!cfg.requireMention && code === GatewayCloseCodes.DisallowedIntents) messageContentRejected();
 });
 client.on(Events.MessageCreate, message => {
   const botId = client.user?.id;
+  const channel = message.channel;
+  const trackForward = 'sendTyping' in channel ? () => typing.track(channel) : undefined;
   const forwarding = message.channel.type === ChannelType.DM
-    ? forwardDm(message, cfg)
-    : botId && forwardGuild(message, cfg, botId);
+    ? forwardDm(message, cfg, undefined, trackForward)
+    : botId && forwardGuild(message, cfg, botId, undefined, trackForward);
   if (forwarding) void forwarding.catch(() => console.error('Could not forward or acknowledge Discord message', message.id));
 });
 client.once(Events.ClientReady, ready => console.info('Discord connected as', ready.user.id));
@@ -52,7 +63,7 @@ async function guildChannel(id: string) {
 }
 
 const delivery = destinations(cfg, guildChannel, () => client.users.createDM(cfg.ownerId),
-  id => client.channels.fetch(id));
+  id => client.channels.fetch(id), typing.stop);
 
 async function publish(input: Record<string, unknown>) {
   if (input.command === 'reply') return delivery.reply(input);
@@ -218,7 +229,8 @@ void deliver();
 setInterval(() => void deliver(), 15_000).unref();
 try {
   await client.login(readSecret(cfg.tokenSource, 'Discord token'));
-} catch {
+} catch (error) {
+  if (!cfg.requireMention && error instanceof Error && error.message === 'Used disallowed intents') messageContentRejected();
   console.error('Discord login failed');
   process.exit(1);
 }

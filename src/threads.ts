@@ -24,6 +24,7 @@ export async function publishThread(
   channelId: string,
   codingChannel: () => Promise<Pick<TextChannel, 'send' | 'threads'>>,
   fetchChannel: (id: string) => Promise<Channel | null>,
+  onPosted?: (channelId: string) => void,
 ) {
   const { text, name, thread: threadId } = input;
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) {
@@ -45,13 +46,16 @@ export async function publishThread(
   }
 
   const thread = await publicThread(threadId, channelId, fetchChannel);
-  return (await thread.send(message)).id;
+  const sent = await thread.send(message);
+  onPosted?.(thread.id);
+  return sent.id;
 }
 
 export async function publicThread(
   threadId: unknown,
   channelId: string,
   fetchChannel: (id: string) => Promise<Channel | null>,
+  onPosted?: (channelId: string) => void,
 ) {
   if (typeof threadId !== 'string' || !/^\d{17,20}$/.test(threadId)) throw new Error('Invalid thread ID');
   const thread = await fetchChannel(threadId);

@@ -80,3 +80,34 @@ test('replies reference a message in its configured channel or thread and can po
     { id: channelId, message: reply }, { id: threadId, message: reply }, { id: threadId, message },
   ]);
 });
+
+test('only a successful outbound post or reply stops typing in its actual destination', async () => {
+  const channelId = '100000000000000002';
+  const threadId = '100000000000000003';
+  const dmId = '100000000000000004';
+  const messageId = '100000000000000005';
+  const events: string[] = [];
+  const send = (id: string) => async ({ content }: { content: string }) => {
+    if (content === 'Fail') throw new Error('Send failed');
+    events.push(`sent ${id}`);
+    return { id: messageId };
+  };
+  const guild = { id: channelId, type: ChannelType.GuildText, send: send(channelId) } as unknown as TextChannel;
+  const thread = {
+    id: threadId, type: ChannelType.PublicThread, parentId: channelId, send: send(threadId),
+  } as unknown as AnyThreadChannel;
+  const dm = { id: dmId, type: ChannelType.DM, send: send(dmId) } as unknown as DMChannel;
+  const route = destinations({ delivery: 'channel', channelId }, async () => guild,
+    async () => dm, async () => thread, id => events.push(`stopped ${id}`));
+
+  await assert.rejects(route.post({ command: 'post', thread: threadId, text: 'Fail' }), /Send failed/);
+  await assert.rejects(route.reply({ to: messageId, in: channelId, text: 'Fail' }), /Send failed/);
+  assert.deepEqual(events, []);
+  await route.post({ command: 'post', text: 'Channel post' });
+  await route.post({ command: 'post', thread: threadId, text: 'Thread post' });
+  await route.reply({ to: messageId, in: threadId, text: 'Thread reply' });
+  await route.reply({ to: messageId, in: channelId, text: 'Channel reply' });
+  await route.post({ command: 'dm', text: 'DM reply' });
+  assert.deepEqual(events, [channelId, threadId, threadId, channelId, dmId]
+    .flatMap(id => [`sent ${id}`, `stopped ${id}`]));
+});

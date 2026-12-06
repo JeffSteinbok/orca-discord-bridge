@@ -25,6 +25,9 @@ test('legacy example config defaults to the macOS account and preserves the sign
     assert.equal(config.audit, true);
     assert.equal(config.cardLifetimeHours, 0.5);
     assert.equal(config.delivery, 'channel');
+    assert.equal(config.requireMention, true);
+    assert.equal(config.ackEmoji, '👀');
+    assert.equal(config.typingTimeoutSeconds, 180);
   } finally {
     if (previous === undefined) delete process.env.ORCA_DISCORD_CONFIG;
     else process.env.ORCA_DISCORD_CONFIG = previous;
@@ -68,6 +71,19 @@ test('explicit sources override legacy settings independently', (t) => {
   for (const cardLifetimeHours of [0, -1, 336.01, '2', null]) {
     writeFileSync(path, JSON.stringify({ ...example, cardLifetimeHours }));
     assert.throws(loadConfig, /Invalid cardLifetimeHours: expected a number greater than 0 and at most 336/);
+  }
+
+  const inbound = { requireMention: false, ackEmoji: '📬', typingTimeoutSeconds: 42 };
+  writeFileSync(path, JSON.stringify({ ...example, ...inbound }));
+  for (const key of ['requireMention', 'ackEmoji', 'typingTimeoutSeconds'] as const) {
+    assert.equal(loadConfig()[key], inbound[key]);
+  }
+  for (const [field, value] of [
+    ['requireMention', 'false'], ['ackEmoji', ' '], ['typingTimeoutSeconds', 0],
+    ['typingTimeoutSeconds', 1.5], ['typingTimeoutSeconds', 2_147_484],
+  ] as const) {
+    writeFileSync(path, JSON.stringify({ ...example, [field]: value }));
+    assert.throws(loadConfig, new RegExp(`Invalid ${field}`));
   }
 
   const { channelId, ...withoutChannel } = example;

@@ -47,9 +47,19 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 
 Set `delivery` to `"channel"` to enable the public thread behavior above. With `"dm"`, `thread --name 'project#42' --text 'Start'` sends `[project#42] Start` and prints the DM message ID. Use `post --thread 'project#42' --text 'Update'` to reuse the same prefix. An ID can also serve as the prefix key. All card forms go directly to the owner in DM mode, where thread options have no effect.
 
-In either mode, new text DMs from `ownerId` go to `botAddress` as Orca questions with the subject **Discord DM**. The bridge reacts with ✅ after forwarding. It ignores edits, bot messages, and messages from other users.
+In either mode, new text DMs from `ownerId` go to `botAddress` as Orca questions with the subject **Discord DM**. It ignores edits, bot messages, and messages from other users.
 
-When `channelId` is configured, the same owner can explicitly @mention the bot in that channel or any of its threads visible to the bot. The bridge removes its mention, forwards the text as **Discord #coding** with the message link and ID and, in threads, the thread name and ID. The ✅ confirms forwarding. Discord includes content for mentions with the privileged Message Content intent disabled. [Discord Gateway intents](https://docs.discord.com/developers/events/gateway#message-content-intent)
+The bridge forwards new owner messages in `channelId` and its visible threads according to the settings below. It removes its own mention and sends the text as **Discord #coding**, with the Discord message link and ID and, in threads, the thread name and ID. For messages without text, the link identifies the original message.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `requireMention` | `true` | Require an explicit bot @mention in the configured channel and its threads. Set to `false` to forward every new owner message there. |
+| `ackEmoji` | `👀` | Reaction added after successful forwarding. The bridge leaves it on the original message. |
+| `typingTimeoutSeconds` | `180` | Time to refresh the typing indicator after the latest successful forward in that destination. |
+
+After forwarding, the bridge starts typing in the same channel, thread, or DM and refreshes about every 8 seconds. A successful `orca-discord reply`, `post`, or `dm` in that destination stops the refreshes. Discord lets the last typing indicator expire on its own.
+
+With `requireMention: false`, enable **Message Content Intent** on the app’s **Bot** tab in the Discord Developer Portal. If Discord rejects the intent, the bridge fails startup with setup instructions. Keep **Add Reactions**, **Read Message History**, and the applicable **Send Messages** or **Send Messages in Threads** permissions for the acknowledgment and reply flow. [Discord Gateway intents](https://docs.discord.com/developers/events/gateway#message-content-intent)
 
 Use the IDs from the forwarded question to answer in Discord.
 
