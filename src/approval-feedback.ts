@@ -6,7 +6,7 @@ import {
 } from 'discord.js';
 import { fallbackOptions } from './card-body.ts';
 import { allowedMentions } from './delivery.ts';
-import { recordClick, sameAsk, type AskRevision, type Card, type Policy, type Receipt } from './core.ts';
+import { queueVerificationFeedback, recordClick, sameAsk, type AskRevision, type Card, type Policy, type Receipt } from './core.ts';
 
 export const approvalPrefix = 'orca:v1:';
 
@@ -50,7 +50,7 @@ type ApprovalInteraction = Pick<ButtonInteraction,
 
 export async function handleApproval(interaction: ApprovalInteraction, dependencies: {
   db: DatabaseSync; policy: Policy; key: KeyObject; botId: string | undefined;
-  currentAsk: (item: string) => AskRevision;
+  currentAsk: (item: string) => Promise<AskRevision>;
   editing: Set<string>;
 }) {
   const { db, policy, key, botId, currentAsk, editing } = dependencies;
@@ -82,7 +82,7 @@ export async function handleApproval(interaction: ApprovalInteraction, dependenc
 
   let revision;
   try {
-    revision = currentAsk(card.item);
+    revision = await currentAsk(card.item);
   } catch {
     return reply('The Orca ask could not be confirmed as pending. No decision was recorded.');
   }
@@ -98,8 +98,11 @@ export async function handleApproval(interaction: ApprovalInteraction, dependenc
       otherUrl: card.otherUrl,
     }, policy, key, policy.audit ?? false, Date.now());
   } catch (error) {
-    return reply(error instanceof Error && /^Card (expired|already decided|unavailable or already decided)$/.test(error.message)
-      ? error.message + '.' : 'This decision could not be recorded.');
+    if (error instanceof Error && error.message === 'Card expired') return reply('This approval card has expired.');
+    if (error instanceof Error && error.message.endsWith('already decided')) {
+      return reply('A decision has already been recorded for this card.');
+    }
+    return reply('This decision could not be recorded.');
   }
 
   editing.add(request);
@@ -117,9 +120,31 @@ export async function handleApproval(interaction: ApprovalInteraction, dependenc
   }
 }
 
+/** Recover committed decisions whose separate feedback write did not complete. */
+export function recoverVerificationFeedback(db: DatabaseSync, botAddress: string, audit: boolean) {
+  const rows = db.prepare(`
+    SELECT consumed.request, consumed.interaction, cards.receipt
+    FROM consumed JOIN bridge.cards AS cards USING (request)
+    LEFT JOIN verification_feedback USING (request)
+    WHERE cards.receipt IS NOT NULL
+      AND (verification_feedback.status IS NULL OR verification_feedback.status LIKE 'Rejected:%')
+  `).all();
+  for (const row of rows) {
+    const envelope = JSON.parse(String(row.receipt));
+    const receipt: Receipt = JSON.parse(Buffer.from(envelope.payload, 'base64url').toString('utf8'));
+    if (receipt.request === row.request && receipt.interaction === row.interaction) {
+      queueVerificationFeedback(db, receipt, `Verified by ${botAddress}.`, audit, true);
+    }
+  }
+}
+
 export async function deliverVerificationFeedback(db: DatabaseSync, editing: Set<string>, app: string,
   edit: (channel: string, message: string, feedback: ReturnType<typeof cardFeedback>) => Promise<unknown>) {
-  const rows = db.prepare('SELECT receipt, status FROM verification_feedback WHERE delivered = 0').all();
+  const rows = db.prepare(`
+    SELECT receipt, status FROM verification_feedback
+    WHERE delivered = 0 AND (status NOT LIKE 'Rejected:%'
+      OR NOT EXISTS (SELECT 1 FROM consumed WHERE consumed.request = verification_feedback.request))
+  `).all();
   for (const row of rows) {
     const receipt: Receipt = JSON.parse(String(row.receipt));
     const status = String(row.status);
