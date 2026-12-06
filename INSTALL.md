@@ -39,6 +39,8 @@ chmod 600 "$HOME/.orca/discord-bridge/config.json"
 
 Edit the config with your IDs and absolute paths. Give `socketPath` a dedicated parent directory. The service creates it with mode 0700 and stores SQLite state and the `receipts/` directory there.
 
+Lowering `cardLifetimeHours` can cause clicks on existing cards and verification of existing receipts to be rejected if they exceed the new lifetime. Repost affected cards to request a new decision.
+
 To receive guild mentions and reply in place, set `channelId` even if outbound delivery defaults to DMs. Grant the bot the listed permissions in that channel. For private threads, add the bot to the thread. Ask the owner to @mention the bot with a short question and check for the ✅ and the Orca question.
 
 For DM delivery, allow direct messages between the configured owner and the bot. After switching delivery modes, restart the bridge and use `orca-discord post --text "Bridge delivery check"` to verify the destination.
