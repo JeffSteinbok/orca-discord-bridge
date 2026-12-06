@@ -10,7 +10,7 @@ export type Delivery = { delivery: 'channel'; channelId: string } |
 export type Config = Delivery & {
   ownerId: string; botAddress: string; socketPath: string;
   tokenSource: SecretSource; signingKeySource: SecretSource; publicKeyPath: string;
-  orcaPath: string; audit: boolean;
+  orcaPath: string; audit: boolean; cardLifetimeHours: number;
 };
 
 function secretSource(cfg: Record<string, unknown>, field: string, legacyItem: string): SecretSource {
@@ -54,8 +54,13 @@ export function loadConfig(): Config {
       ((delivery === 'channel' || cfg.channelId !== undefined) && !validId(cfg.channelId)) ||
       !validId(cfg.ownerId) || !/^bot:[\w-]+$/.test(cfg.botAddress) ||
       typeof cfg.audit !== 'boolean') throw new Error('Invalid bridge config');
+  const cardLifetimeHours = Object.hasOwn(cfg, 'cardLifetimeHours') ? cfg.cardLifetimeHours : 0.5;
+  if (typeof cardLifetimeHours !== 'number' || !Number.isFinite(cardLifetimeHours) ||
+      cardLifetimeHours <= 0 || cardLifetimeHours > 336) {
+    throw new Error('Invalid cardLifetimeHours: expected a number greater than 0 and at most 336');
+  }
   return {
-    ...cfg, delivery,
+    ...cfg, delivery, cardLifetimeHours,
     tokenSource: secretSource(cfg, 'tokenSource', 'tokenItem'),
     signingKeySource: secretSource(cfg, 'signingKeySource', 'signingKeyItem'),
   };

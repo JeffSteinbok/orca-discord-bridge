@@ -30,6 +30,7 @@ chmod 600 "$HOME/.orca/discord-bridge/config.json"
 | `delivery` | `"channel"` (default) sends notices and cards to the guild. `"dm"` sends them to the owner. |
 | `channelId` | Discord text channel ID, required for channel delivery |
 | `ownerId` | Discord user ID for DM delivery, inbound DMs and guild mentions, and card decisions |
+| `cardLifetimeHours` | Card and receipt lifetime in hours. Defaults to `0.5` (30 minutes). Must be greater than `0` and at most `336` (14 days). |
 | `botAddress` | Orca bot address for receipt status mail and owner DM or guild mention questions, such as `bot:<id>` |
 | `tokenSource`, `signingKeySource` | Sources for the Discord token and base64-encoded PKCS#8 Ed25519 private key |
 | `socketPath` | Absolute path to the local Unix socket, up to 103 bytes on macOS or 107 bytes on Linux |
@@ -37,6 +38,8 @@ chmod 600 "$HOME/.orca/discord-bridge/config.json"
 | `audit` | Start with `true` to record audit-only decisions |
 
 Edit the config with your IDs and absolute paths. Give `socketPath` a dedicated parent directory. The service creates it with mode 0700 and stores SQLite state and the `receipts/` directory there.
+
+Lowering `cardLifetimeHours` can cause clicks on existing cards and verification of existing receipts to be rejected if they exceed the new lifetime. Repost affected cards to request a new decision.
 
 To receive guild mentions and reply in place, set `channelId` even if outbound delivery defaults to DMs. Grant the bot the listed permissions in that channel. For private threads, add the bot to the thread. Ask the owner to @mention the bot with a short question and check for the ✅ and the Orca question.
 

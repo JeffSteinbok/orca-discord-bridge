@@ -2,8 +2,8 @@
 import { createHash, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-/** Maximum card and receipt lifetime in milliseconds. */
-export const lifetime = 30 * 60 * 1000;
+/** Convert configured hours to a positive integer for receipt timestamps. */
+export const lifetimeMs = (hours: number) => Math.ceil(hours * 60 * 60 * 1000);
 const domain = 'orca-discord-approval/v2\n';
 /** Generate a cryptographically random ID for a new card. */
 export const requestId = () => randomBytes(16).toString('hex');
@@ -22,7 +22,7 @@ export type Click = {
   message: string; user: string; interaction: string; title: string; description: string;
   otherUrl: string;
 };
-type Policy = { delivery?: 'channel' | 'dm'; channelId?: string; ownerId: string };
+type Policy = { delivery?: 'channel' | 'dm'; channelId?: string; ownerId: string; cardLifetimeHours: number };
 export type Receipt = AskRevision & {
   v: 2; request: string; choice?: Choice; optionIndex?: number; optionLabel?: string;
   app: string; guild: string | null; channel: string; message: string; user: string;
@@ -79,6 +79,9 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
         : (card.parentChannel ?? click.channel) !== parent)) throw new Error('Not allowed');
   if (!isServer(card.server) || !isEvent(card.askEventId)) throw new Error('Card has no Orca ask revision');
   if (now >= card.expires) throw new Error('Card expired');
+  if (card.expires - now > lifetimeMs(policy.cardLifetimeHours)) {
+    throw new Error('Card exceeds the configured lifetime');
+  }
   if (card.app !== click.app || card.guild !== click.guild || card.message !== click.message ||
       card.title !== click.title || card.description !== click.description || card.otherUrl !== click.otherUrl) {
     throw new Error('Card does not match');
@@ -134,7 +137,7 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
       (p.thread !== undefined && (!snowflake(p.thread) || p.thread === p.channel)) ||
       p.user !== policy.ownerId ||
       !Number.isSafeInteger(p.time) || !Number.isSafeInteger(p.expires) || p.time > now ||
-      now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetime) {
+      now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetimeMs(policy.cardLifetimeHours)) {
     throw new Error('Invalid or expired receipt');
   }
   const current = getCurrentAsk(p.item);

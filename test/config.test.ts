@@ -23,6 +23,7 @@ test('legacy example config defaults to the macOS account and preserves the sign
     }
     assert.equal(config.publicKeyPath, '/Users/you/.orca/discord-bridge/public.pem');
     assert.equal(config.audit, true);
+    assert.equal(config.cardLifetimeHours, 0.5);
     assert.equal(config.delivery, 'channel');
   } finally {
     if (previous === undefined) delete process.env.ORCA_DISCORD_CONFIG;
@@ -59,6 +60,15 @@ test('explicit sources override legacy settings independently', (t) => {
   const example = JSON.parse(readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
   writeFileSync(path, JSON.stringify(example));
   assert.deepEqual(loadConfig().signingKeySource, example.signingKeySource);
+
+  for (const cardLifetimeHours of [2.5, 336]) {
+    writeFileSync(path, JSON.stringify({ ...example, cardLifetimeHours }));
+    assert.equal(loadConfig().cardLifetimeHours, cardLifetimeHours);
+  }
+  for (const cardLifetimeHours of [0, -1, 336.01, '2', null]) {
+    writeFileSync(path, JSON.stringify({ ...example, cardLifetimeHours }));
+    assert.throws(loadConfig, /Invalid cardLifetimeHours: expected a number greater than 0 and at most 336/);
+  }
 
   const { channelId, ...withoutChannel } = example;
   writeFileSync(path, JSON.stringify({ ...withoutChannel, delivery: 'dm' }));

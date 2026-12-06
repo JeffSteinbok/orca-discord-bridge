@@ -2,20 +2,20 @@
 import { strict as assert } from 'node:assert';
 import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
-import { askHash, lifetime, openStore, recordClick, requestId, verifyReceipt, type Card, type Click } from '../src/core.ts';
+import { askHash, lifetimeMs, openStore, recordClick, requestId, verifyReceipt, type Card, type Click } from '../src/core.ts';
 
-function fixture(thread?: string, options?: string[], dm?: string) {
+function fixture(thread?: string, options?: string[], dm?: string, cardLifetimeHours = 0.5) {
   const db = openStore(':memory:');
   const verifier = openStore(':memory:');
   const key = generateKeyPairSync('ed25519');
-  const policy = { ownerId: '100000000000000001', channelId: '100000000000000002', delivery: dm ? 'dm' as const : 'channel' as const };
+  const policy = { cardLifetimeHours, ownerId: '100000000000000001', channelId: '100000000000000002', delivery: dm ? 'dm' as const : 'channel' as const };
   const time = Date.now();
   const card: Card = {
     ...(thread ? { channel: thread, parentChannel: policy.channelId } : {}),
     ...(dm ? { channel: dm } : {}),
     options, request: requestId(), item: '42', server: '00000000-0000-4000-8000-000000000001', askEventId: 'e2580', askHash: askHash('Restart?'), title: 'Restart?',
     description: 'Approval request', otherUrl: 'https://example.com/items/42',
-    expires: time + lifetime, audit: true, app: '100000000000000003',
+    expires: time + lifetimeMs(cardLifetimeHours), audit: true, app: '100000000000000003',
     guild: dm ? null : '100000000000000004', message: '100000000000000005',
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(card.request, JSON.stringify(card));
@@ -56,10 +56,19 @@ test('another user or mismatched Discord card cannot claim a request', () => {
 });
 
 test('card and receipt expire at the deadline', () => {
-  const f = fixture();
-  assert.throws(() => f.record({}, f.card.expires), /expired/);
-  f.record({}, f.card.expires - 1);
-  assert.throws(() => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.card.expires), /expired/);
+  const f = fixture(undefined, undefined, undefined, 2);
+  const deadline = f.time + 2 * 60 * 60 * 1000;
+  f.policy.cardLifetimeHours = 0.5;
+  assert.throws(() => f.record(), /exceeds the configured lifetime/);
+  f.policy.cardLifetimeHours = 2;
+  assert.throws(() => f.record({}, deadline), /expired/);
+  assert.equal(f.record().expires, deadline);
+
+  const verify = (now: number, policy = f.policy) =>
+    verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, policy, f.getCurrentAsk, () => now);
+  assert.throws(() => verify(f.time, { ...f.policy, cardLifetimeHours: 0.5 }), /expired/);
+  assert.throws(() => verify(deadline), /expired/);
+  assert.equal(verify(deadline - 1).expires, deadline);
 });
 
 test('wrong signing key and tampered payload fail without consuming the receipt', () => {

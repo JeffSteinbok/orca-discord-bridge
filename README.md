@@ -9,7 +9,7 @@ Discord task posts and signed owner-approval buttons for Orca bots. The bridge p
 ![Illustrated Discord approval card with Approve, Hold, and Other buttons](docs/images/approval-card.png)
 
 - 📣 Post task notices and start Discord threads.
-- 🗳️ Give the configured Discord owner one Approve or Hold decision per card for 30 minutes.
+- 🗳️ Give the configured Discord owner one Approve or Hold decision per card for 30 minutes by default, configurable with `cardLifetimeHours`.
 - 🔏 Sign decisions with Ed25519 and verify them against the pending Orca ask.
 - 🖥️ Run on Linux or macOS over a local Unix socket. Windows is out of scope.
 
