@@ -7,8 +7,8 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ComponentType,
-  Events, GatewayIntentBits, MessageFlags, Partials,
+  ChannelType, Client,
+  Events, GatewayIntentBits, Partials, Routes,
 } from 'discord.js';
 import { fallbackOptions, renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
@@ -16,12 +16,15 @@ import { ThreadMessageError } from './threads.ts';
 import { allowedMentions, destinations } from './delivery.ts';
 import { forwardDm, forwardGuild } from './inbound.ts';
 import { readSecret } from './secrets.ts';
-import { pendingAsk } from './orca.ts';
-import { askHash, isEvent, itemNumber, lifetimeMs, openStore, recordClick, requestId, type Card } from './core.ts';
+import { approvalPrefix, buttons, clip, deliverVerificationFeedback, handleApproval, recoverVerificationFeedback } from './approval-feedback.ts';
+import { pendingAskAsync } from './orca.ts';
+import { askHash, isEvent, itemNumber, lifetimeMs, openStore, requestId, type Card } from './core.ts';
 
 const cfg = loadConfig();
 process.umask(0o077);
 const db = openStore(storePath(cfg, 'cards.sqlite'));
+const verifier = openStore(storePath(cfg, 'verified.sqlite'));
+verifier.prepare('ATTACH DATABASE ? AS bridge').run(storePath(cfg, 'cards.sqlite'));
 const drop = privateDirectory(storePath(cfg, 'receipts'));
 const key = createPrivateKey({ key: Buffer.from(readSecret(cfg.signingKeySource, 'signing key'), 'base64'), format: 'der', type: 'pkcs8' });
 if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 signing key');
@@ -40,28 +43,7 @@ client.on(Events.MessageCreate, message => {
   if (forwarding) void forwarding.catch(() => console.error('Could not forward or acknowledge Discord message', message.id));
 });
 client.once(Events.ClientReady, ready => console.info('Discord connected as', ready.user.id));
-const prefix = 'orca:v1:';
-
-function buttons(request: string, url: string, options?: string[], decided = false) {
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    (options ?? fallbackOptions).map((label, index) =>
-      new ButtonBuilder()
-        .setCustomId(prefix + request + ':' + (options ? index : label.toLowerCase()))
-        .setLabel(clip(label, 80))
-        .setStyle(index === 0 ? ButtonStyle.Success : ButtonStyle.Secondary)
-        .setDisabled(decided)),
-  );
-  if (!url) return [row];
-  const other = new ButtonBuilder().setURL(url).setLabel(options ? 'Other: open in Orca' : 'Other').setStyle(ButtonStyle.Link);
-  return row.components.length < 5
-    ? [row.addComponents(other)]
-    : [row, new ActionRowBuilder<ButtonBuilder>().addComponents(other)];
-}
-
-function clip(text: string, max: number) {
-  if (text.length <= max) return text;
-  return text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
-}
+const editing = new Set<string>();
 
 async function guildChannel(id: string) {
   const channel = await client.channels.fetch(id);
@@ -90,7 +72,7 @@ async function publish(input: Record<string, unknown>) {
   if (threadName !== undefined && (thread !== undefined || !validText(threadName, 100))) {
     throw new Error('New thread name must contain 1–100 characters');
   }
-  const { revision, structured, options: askOptions } = pendingAsk(cfg.orcaPath, item);
+  const { revision, structured, options: askOptions } = await pendingAskAsync(cfg.orcaPath, item);
   if (revision.askEventId !== askEventId || revision.askHash !== askHash(ask)) {
     throw new Error('Card does not match the current pending Orca ask');
   }
@@ -133,50 +115,41 @@ async function publish(input: Record<string, unknown>) {
 }
 
 client.on(Events.InteractionCreate, async interaction => {
-  if (!interaction.isButton() || !interaction.customId.startsWith(prefix)) return;
-  const reject = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
-  if (interaction.user.id !== cfg.ownerId) return reject('Not allowed');
-  const [, , request, choice, extra] = interaction.customId.split(':');
-  if (extra !== undefined || interaction.message.author.id !== client.user?.id) {
-    return reject('Invalid card');
-  }
-  const embed = interaction.message.embeds[0];
-  const stored = db.prepare('SELECT card FROM cards WHERE request = ?').get(request ?? '');
-  if (!stored) return reject('Card unavailable');
-  const card: Card = JSON.parse(String(stored.card));
-  const expected = buttons(request, card.otherUrl, card.options);
-  const rows = interaction.message.components;
-  if (rows.length !== expected.length || !rows.every((row, i) => {
-    const specs = expected[i].toJSON().components;
-    return row.type === ComponentType.ActionRow && row.components.length === specs.length &&
-      row.components.every((button, j) => {
-        const spec = specs[j];
-        return button.type === ComponentType.Button && button.style === spec.style &&
-          button.label === ('label' in spec ? spec.label : null) && !button.disabled &&
-          button.customId === ('custom_id' in spec ? spec.custom_id : null) &&
-          button.url === ('url' in spec ? spec.url : null);
-      });
-  })) return reject('Invalid card');
-  const { otherUrl } = card;
-  let decision;
+  if (!interaction.isButton() || !interaction.customId.startsWith(approvalPrefix)) return;
   try {
-    decision = recordClick(db, {
-      request, choice, app: interaction.applicationId, guild: interaction.guildId,
-      channel: interaction.channelId, message: interaction.message.id, user: interaction.user.id,
-      interaction: interaction.id, title: embed?.title ?? '', description: embed?.description ?? '',
-      otherUrl,
-    }, cfg, key, cfg.audit, Date.now());
+    await handleApproval(interaction, {
+      db, policy: cfg, key, botId: client.user?.id, editing,
+      currentAsk: async item => (await pendingAskAsync(cfg.orcaPath, item)).revision,
+    });
   } catch {
-    return reject('Card unavailable, changed, expired, or already decided');
+    console.error('Could not handle Discord approval interaction', interaction.id);
+    if (interaction.deferred) {
+      await interaction.editReply('The bridge could not process this approval card.').catch(() => {});
+    }
   }
-  await interaction.update({
-    components: buttons(request, otherUrl, card.options, true),
-    embeds: [{ title: card.title, description: card.description || undefined,
-      footer: { text: `Orca item #${card.item} · ${decision.audit ? 'Audit · ' : ''}${clip(decision.optionLabel ?? (decision.choice === 'approve' ? 'Approved' : 'Held'), 80)}` } }],
-
-  }).catch(() => reject('Decision recorded. The card could not be updated.'));
   void deliver();
+  void reportVerification();
 });
+
+let reporting = false;
+async function reportVerification() {
+  if (reporting || !client.isReady()) return;
+  reporting = true;
+  try {
+    recoverVerificationFeedback(verifier, cfg.botAddress, cfg.audit);
+    await deliverVerificationFeedback(verifier, editing, client.application.id,
+      (channel, message, { allowedMentions: mentions, ...feedback }) =>
+        client.rest.patch(Routes.channelMessage(channel, message), {
+          body: { ...feedback, allowed_mentions: mentions },
+        }));
+  } catch {
+    console.error('Could not process verification feedback');
+  } finally {
+    reporting = false;
+  }
+}
+client.once(Events.ClientReady, () => void reportVerification());
+setInterval(() => void reportVerification(), 2_000).unref();
 
 let delivering = false;
 async function deliver() {
