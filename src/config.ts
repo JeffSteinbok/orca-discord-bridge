@@ -7,9 +7,12 @@ import type { SecretSource } from './secrets.ts';
 export type Delivery = { delivery: 'channel'; channelId: string } |
   { delivery: 'dm'; channelId?: string };
 
+export const defaultAckEmoji = '👀';
+
 export type Config = Delivery & {
   ownerId: string; botAddress: string; socketPath: string;
   tokenSource: SecretSource; signingKeySource: SecretSource; publicKeyPath: string;
+  ackEmoji: string; requireMention: boolean; typingTimeoutSeconds: number;
   orcaPath: string; audit: boolean; cardLifetimeHours: number;
 };
 
@@ -59,8 +62,14 @@ export function loadConfig(): Config {
       cardLifetimeHours <= 0 || cardLifetimeHours > 336) {
     throw new Error('Invalid cardLifetimeHours: expected a number greater than 0 and at most 336');
   }
+  const { ackEmoji = defaultAckEmoji, requireMention = true, typingTimeoutSeconds = 180 } = cfg;
+  if (typeof ackEmoji !== 'string' || !ackEmoji.trim()) throw new Error('Invalid ackEmoji: expected a nonempty emoji string');
+  if (typeof requireMention !== 'boolean') throw new Error('Invalid requireMention: expected a boolean');
+  if (!Number.isInteger(typingTimeoutSeconds) || typingTimeoutSeconds < 1 || typingTimeoutSeconds > 2_147_483) {
+    throw new Error('Invalid typingTimeoutSeconds: expected a whole number of seconds from 1 to 2147483');
+  }
   return {
-    ...cfg, delivery, cardLifetimeHours,
+    ...cfg, delivery, cardLifetimeHours, ackEmoji, requireMention, typingTimeoutSeconds,
     tokenSource: secretSource(cfg, 'tokenSource', 'tokenItem'),
     signingKeySource: secretSource(cfg, 'signingKeySource', 'signingKeyItem'),
   };

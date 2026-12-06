@@ -1,6 +1,9 @@
 {
   "delivery": "channel",
   "channelId": "100000000000000001",
+  "requireMention": true,
+  "ackEmoji": "👀",
+  "typingTimeoutSeconds": 180,
   "ownerId": "100000000000000002",
   "botAddress": "bot:your-orca-bot-id",
   "socketPath": "/home/you/.orca/discord-bridge/run/bridge.sock",
