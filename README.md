@@ -17,8 +17,9 @@ Discord task posts and signed owner-approval buttons for Orca bots. The bridge p
 
 1. Use `post` for task notices and `thread` to group updates by topic.
 2. Use `card` for a pending Approve/Hold ask. **Other** opens the item link when supplied. Cards without a link show the Orca item number.
-3. The bridge writes the signed receipt locally and sends Orca status mail containing its path. Delivery retries until expiry.
-4. Run `verify` before acting. It checks the signature, expiry, server, item, ask event ID and text hash against the current pending ask. Successful verification consumes the receipt, including in audit mode.
+3. When the owner chooses an option, the bridge confirms it privately and updates the card with the choice, who selected it and when. It removes the buttons and shows that verification is pending. Invalid taps receive a private explanation and leave the card unchanged.
+4. The bridge writes the signed receipt locally and sends Orca status mail containing its path. Delivery retries until expiry.
+5. Run `verify` before acting. It checks the signature, expiry, server, item, ask event ID and text hash against the current pending ask. Successful verification consumes the receipt, including in audit mode. The bridge updates the original card with the configured Orca bot’s verification or a rejection reason for a recognized receipt.
 
 ## Trust model
 

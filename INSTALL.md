@@ -12,7 +12,7 @@ Install Node.js 24.4+ and Orca on Linux or macOS. From the bridge checkout, run 
    https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=274877992000
    ```
 
-   The permission mask grants **View Channel**, **Send Messages**, **Embed Links**, **Read Message History**, **Add Reactions**, and **Send Messages in Threads**. Message buttons require no separate permission bit. Select the target server and authorize the bot. Use member-specific channel or category overrides to restrict access to the intended channel and deny **View Channel** elsewhere. [Discord permission bits](https://docs.discord.com/developers/topics/permissions)
+   The permission mask grants **View Channel**, **Send Messages**, **Embed Links**, **Read Message History**, **Add Reactions**, and **Send Messages in Threads**. Message buttons and updates to the bridge’s own approval cards require no additional permissions. Select the target server and authorize the bot. Use member-specific channel or category overrides to restrict access to the intended channel and deny **View Channel** elsewhere. [Discord permission bits](https://docs.discord.com/developers/topics/permissions)
 4. In Discord, enable **User Settings → Advanced → Developer Mode**. For channel delivery, right-click the target channel and select **Copy Channel ID**. Right-click the owner's account and select **Copy User ID**. Use those IDs as strings in the config.
 
 ## Configuration
@@ -115,6 +115,7 @@ Use a separate item for the signing key and keep the login Keychain unlocked whi
 | Connected to Discord but unable to post | Check the bot’s guild installation, the channel ID, and the channel’s View Channel, Send Messages and Embed Links overrides. |
 | Card command rejects an item | Check that the local Orca item still has a pending ask and that its question fits on one card. |
 | Receipt mail is delayed | Look in the socket directory’s `receipts/` folder and check the service log for delivery retries. |
+| A card is still waiting after successful verification | Make sure the bridge is running and can edit the original card. It retries the update from local state. |
 | Receipt verification is rejected | Check expiry, the pinned public key, the pending ask revision and whether the receipt has already been consumed. |
 
 Run `npm run check` to typecheck and run the receipt and card-binding tests.

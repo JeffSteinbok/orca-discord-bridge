@@ -22,12 +22,16 @@ export type Click = {
   message: string; user: string; interaction: string; title: string; description: string;
   otherUrl: string;
 };
-type Policy = { delivery?: 'channel' | 'dm'; channelId?: string; ownerId: string; cardLifetimeHours: number };
+export type Policy = { audit?: boolean; delivery?: 'channel' | 'dm'; channelId?: string; ownerId: string; cardLifetimeHours: number };
 export type Receipt = AskRevision & {
   v: 2; request: string; choice?: Choice; optionIndex?: number; optionLabel?: string;
   app: string; guild: string | null; channel: string; message: string; user: string;
   interaction: string; thread?: string; time: number; expires: number; audit: boolean;
 };
+
+export function sameAsk(a: AskRevision, b: AskRevision) {
+  return a.server === b.server && a.item === b.item && a.askEventId === b.askEventId && a.askHash === b.askHash;
+}
 
 // Fixed field order, UTF-8, compact JSON and integer millisecond timestamps.
 function canonical(p: Receipt) {
@@ -60,6 +64,9 @@ export function openStore(path: string) {
     );
     CREATE TABLE IF NOT EXISTS consumed (
       request TEXT PRIMARY KEY, interaction TEXT UNIQUE NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS verification_feedback (
+      request TEXT PRIMARY KEY, receipt TEXT NOT NULL, status TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
     );
   `);
   return db;
@@ -112,7 +119,7 @@ export function recordClick(db: DatabaseSync, click: Click, policy: Policy, key:
 
 /** Verify a signed receipt against the current ask and consume it exactly once. */
 export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject, policy: Policy,
-  getCurrentAsk: (item: string) => AskRevision, clock = Date.now): Receipt {
+  getCurrentAsk: (item: string) => AskRevision, clock = Date.now, botAddress?: string): Receipt {
   if (envelope.length > 8192 || key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid receipt');
   const { payload, sig } = JSON.parse(envelope);
   if (typeof payload !== 'string' || !/^[\w-]+$/.test(payload) ||
@@ -137,17 +144,51 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
       (p.thread !== undefined && (!snowflake(p.thread) || p.thread === p.channel)) ||
       p.user !== policy.ownerId ||
       !Number.isSafeInteger(p.time) || !Number.isSafeInteger(p.expires) || p.time > now ||
-      now >= p.expires || p.expires <= p.time || p.expires - p.time > lifetimeMs(policy.cardLifetimeHours)) {
+      p.expires <= p.time || p.expires - p.time > lifetimeMs(policy.cardLifetimeHours)) {
     throw new Error('Invalid or expired receipt');
   }
-  const current = getCurrentAsk(p.item);
-  if (current.server !== p.server || current.item !== p.item ||
-      current.askEventId !== p.askEventId || current.askHash !== p.askHash) {
-    throw new Error('Receipt does not match the current pending Orca ask');
+  const queue = (status: string) => db.prepare(`
+    INSERT INTO verification_feedback (request, receipt, status) VALUES (?, ?, ?)
+    ON CONFLICT(request) DO UPDATE SET receipt = excluded.receipt, status = excluded.status, delivered = 0
+    WHERE verification_feedback.status <> excluded.status
+  `).run(p.request, JSON.stringify({ ...p, audit: p.audit || policy.audit === true }), status);
+  const reject = (reason: string) => {
+    if (botAddress) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (!db.prepare('SELECT 1 FROM consumed WHERE request = ? OR interaction = ?').get(p.request, p.interaction)) {
+          queue(`Rejected: ${reason}`);
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    throw new Error(reason);
+  };
+  if (now >= p.expires) return reject('Invalid or expired receipt');
+  let current;
+  try {
+    current = getCurrentAsk(p.item);
+  } catch (error) {
+    return reject(error instanceof Error ? error.message : 'Could not read the current Orca ask');
   }
-  if (clock() >= p.expires) throw new Error('Receipt expired');
-  if (db.prepare('INSERT OR IGNORE INTO consumed VALUES (?, ?)').run(p.request, p.interaction).changes !== 1) {
-    throw new Error('Receipt already used');
+  if (!sameAsk(current, p)) return reject('Receipt does not match the current pending Orca ask');
+
+  if (clock() >= p.expires) return reject('Receipt expired');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (db.prepare('INSERT OR IGNORE INTO consumed VALUES (?, ?)').run(p.request, p.interaction).changes !== 1) {
+      throw new Error('Receipt already used');
+    }
+    if (botAddress) {
+      queue(`Verified by ${botAddress}.`);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
   return p;
 }
