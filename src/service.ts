@@ -17,7 +17,7 @@ import { allowedMentions, destinations } from './delivery.ts';
 import { forwardDm, forwardGuild } from './inbound.ts';
 import { readSecret } from './secrets.ts';
 import { pendingAsk } from './orca.ts';
-import { askHash, isEvent, itemNumber, lifetime, openStore, recordClick, requestId, type Card } from './core.ts';
+import { askHash, isEvent, itemNumber, lifetimeMs, openStore, recordClick, requestId, type Card } from './core.ts';
 
 const cfg = loadConfig();
 process.umask(0o077);
@@ -104,8 +104,9 @@ async function publish(input: Record<string, unknown>) {
   const otherUrl = itemUrl ?? '';
   const fallback = askOptions.length === 0;
   const options = fallback ? fallbackOptions : askOptions.slice(0, 5);
+  const duration = cfg.cardLifetimeHours === 0.5 ? '30 min' : `${cfg.cardLifetimeHours} h`;
   const message = await channel.send({
-    embeds: [{ title: heading, description: description || undefined, footer: { text: `Orca item #${item}` } }],
+    embeds: [{ title: heading, description: description || undefined, footer: { text: `Orca item #${item} · Expires in ${duration}` } }],
     components: buttons(request, otherUrl, options), allowedMentions,
   }).catch(error => {
     if (inThread && threadName !== undefined) throw new ThreadMessageError(channel.id, error);
@@ -114,7 +115,7 @@ async function publish(input: Record<string, unknown>) {
   const card: Card = {
     ...revision, request, channel: channel.id, parentChannel: inThread ? parent.id : undefined,
     title: heading, description, otherUrl, options, fallback,
-    app: client.application!.id, guild: channel.type === ChannelType.DM ? null : channel.guildId, message: message.id, expires: Date.now() + lifetime, audit: cfg.audit,
+    app: client.application!.id, guild: channel.type === ChannelType.DM ? null : channel.guildId, message: message.id, expires: Date.now() + lifetimeMs(cfg.cardLifetimeHours), audit: cfg.audit,
   };
   db.prepare('INSERT INTO cards (request, card) VALUES (?, ?)').run(request, JSON.stringify(card));
   let notified: boolean | undefined;

@@ -15,7 +15,7 @@
 <text x="166" y="266" font-family="Helvetica, Arial" font-size="19" font-weight="700" fill="#dbdee1">Why:</text>
 <text x="220" y="266" font-family="Helvetica, Arial" font-size="19" fill="#dbdee1">independent review passed, CI green, health check GO.</text>
 <text x="166" y="306" font-family="Helvetica, Arial" font-size="19" fill="#00a8fc">Open item #42 in Orca  ·  PR #17  ·  review</text>
-<text x="166" y="440" font-family="Helvetica, Arial" font-size="16" fill="#949ba4">Only you can answer · single use · expires in 30 min</text>
+<text x="166" y="440" font-family="Helvetica, Arial" font-size="16" fill="#949ba4">Only you can answer · single use · expires in 30 min by default</text>
 <rect x="136" y="490" width="150" height="48" rx="6" fill="#248046"/><text x="174" y="521" font-family="Helvetica, Arial" font-size="20" font-weight="600" fill="#fff">Approve</text>
 <rect x="300" y="490" width="120" height="48" rx="6" fill="#4e5058"/><text x="338" y="521" font-family="Helvetica, Arial" font-size="20" font-weight="600" fill="#fff">Hold</text>
 <rect x="434" y="490" width="200" height="48" rx="6" fill="#4e5058"/><text x="456" y="521" font-family="Helvetica, Arial" font-size="20" font-weight="600" fill="#fff">Other: open item ↗</text>

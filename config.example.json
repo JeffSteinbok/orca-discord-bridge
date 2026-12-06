@@ -7,6 +7,7 @@
   "publicKeyPath": "/home/you/.orca/discord-bridge/public.pem",
   "orcaPath": "/home/you/.local/bin/orca",
   "audit": true,
+  "cardLifetimeHours": 0.5,
   "tokenSource": {
     "type": "env",
     "name": "ORCA_DISCORD_TOKEN"
