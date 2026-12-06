@@ -147,24 +147,8 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
       p.expires <= p.time || p.expires - p.time > lifetimeMs(policy.cardLifetimeHours)) {
     throw new Error('Invalid or expired receipt');
   }
-  const queue = (status: string) => db.prepare(`
-    INSERT INTO verification_feedback (request, receipt, status) VALUES (?, ?, ?)
-    ON CONFLICT(request) DO UPDATE SET receipt = excluded.receipt, status = excluded.status, delivered = 0
-    WHERE verification_feedback.status <> excluded.status
-  `).run(p.request, JSON.stringify({ ...p, audit: p.audit || policy.audit === true }), status);
   const reject = (reason: string) => {
-    if (botAddress) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        if (!db.prepare('SELECT 1 FROM consumed WHERE request = ? OR interaction = ?').get(p.request, p.interaction)) {
-          queue(`Rejected: ${reason}`);
-        }
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    }
+    if (botAddress) queueVerificationFeedback(db, p, `Rejected: ${reason}`, policy.audit, false);
     throw new Error(reason);
   };
   if (now >= p.expires) return reject('Invalid or expired receipt');
@@ -177,18 +161,26 @@ export function verifyReceipt(db: DatabaseSync, envelope: string, key: KeyObject
   if (!sameAsk(current, p)) return reject('Receipt does not match the current pending Orca ask');
 
   if (clock() >= p.expires) return reject('Receipt expired');
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    if (db.prepare('INSERT OR IGNORE INTO consumed VALUES (?, ?)').run(p.request, p.interaction).changes !== 1) {
-      throw new Error('Receipt already used');
-    }
-    if (botAddress) {
-      queue(`Verified by ${botAddress}.`);
-    }
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
+  // The single SQLite statement commits consumption before feedback is attempted.
+  if (db.prepare('INSERT OR IGNORE INTO consumed VALUES (?, ?)').run(p.request, p.interaction).changes !== 1) {
+    throw new Error('Receipt already used');
   }
+  if (botAddress) queueVerificationFeedback(db, p, `Verified by ${botAddress}.`, policy.audit, true);
   return p;
+}
+
+export function queueVerificationFeedback(db: DatabaseSync, receipt: Receipt, status: string,
+  audit: boolean | undefined, verified: boolean) {
+  try {
+    db.prepare(`
+      INSERT INTO verification_feedback (request, receipt, status)
+      SELECT ?, ?, ?
+      WHERE ? OR NOT EXISTS (SELECT 1 FROM consumed WHERE request = ? OR interaction = ?)
+      ON CONFLICT(request) DO UPDATE SET receipt = excluded.receipt, status = excluded.status, delivered = 0
+      WHERE verification_feedback.status <> excluded.status
+    `).run(receipt.request, JSON.stringify({ ...receipt, audit: receipt.audit || audit === true }), status,
+      Number(verified), receipt.request, receipt.interaction);
+  } catch {
+    console.error('Could not queue Discord verification feedback', receipt.request);
+  }
 }

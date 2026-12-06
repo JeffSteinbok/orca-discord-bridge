@@ -16,14 +16,15 @@ import { ThreadMessageError } from './threads.ts';
 import { allowedMentions, destinations } from './delivery.ts';
 import { forwardDm, forwardGuild } from './inbound.ts';
 import { readSecret } from './secrets.ts';
-import { approvalPrefix, buttons, clip, deliverVerificationFeedback, handleApproval } from './approval-feedback.ts';
-import { currentAsk, pendingAsk } from './orca.ts';
+import { approvalPrefix, buttons, clip, deliverVerificationFeedback, handleApproval, recoverVerificationFeedback } from './approval-feedback.ts';
+import { pendingAskAsync } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetimeMs, openStore, requestId, type Card } from './core.ts';
 
 const cfg = loadConfig();
 process.umask(0o077);
 const db = openStore(storePath(cfg, 'cards.sqlite'));
 const verifier = openStore(storePath(cfg, 'verified.sqlite'));
+verifier.prepare('ATTACH DATABASE ? AS bridge').run(storePath(cfg, 'cards.sqlite'));
 const drop = privateDirectory(storePath(cfg, 'receipts'));
 const key = createPrivateKey({ key: Buffer.from(readSecret(cfg.signingKeySource, 'signing key'), 'base64'), format: 'der', type: 'pkcs8' });
 if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 signing key');
@@ -71,7 +72,7 @@ async function publish(input: Record<string, unknown>) {
   if (threadName !== undefined && (thread !== undefined || !validText(threadName, 100))) {
     throw new Error('New thread name must contain 1–100 characters');
   }
-  const { revision, structured, options: askOptions } = pendingAsk(cfg.orcaPath, item);
+  const { revision, structured, options: askOptions } = await pendingAskAsync(cfg.orcaPath, item);
   if (revision.askEventId !== askEventId || revision.askHash !== askHash(ask)) {
     throw new Error('Card does not match the current pending Orca ask');
   }
@@ -118,7 +119,7 @@ client.on(Events.InteractionCreate, async interaction => {
   try {
     await handleApproval(interaction, {
       db, policy: cfg, key, botId: client.user?.id, editing,
-      currentAsk: item => currentAsk(cfg.orcaPath, item),
+      currentAsk: async item => (await pendingAskAsync(cfg.orcaPath, item)).revision,
     });
   } catch {
     console.error('Could not handle Discord approval interaction', interaction.id);
@@ -135,6 +136,7 @@ async function reportVerification() {
   if (reporting || !client.isReady()) return;
   reporting = true;
   try {
+    recoverVerificationFeedback(verifier, cfg.botAddress, cfg.audit);
     await deliverVerificationFeedback(verifier, editing, client.application.id,
       (channel, message, { allowedMentions: mentions, ...feedback }) =>
         client.rest.patch(Routes.channelMessage(channel, message), {
