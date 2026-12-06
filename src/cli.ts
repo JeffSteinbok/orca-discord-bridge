@@ -36,7 +36,7 @@ try {
     const key = createPublicKey(readFileSync(cfg.publicKeyPath));
     const db = openStore(storePath(cfg, 'verified.sqlite'));
     try {
-      const receipt = verifyReceipt(db, readFileSync(args[0], 'utf8'), key, cfg, item => currentAsk(cfg.orcaPath, item));
+      const receipt = verifyReceipt(db, readFileSync(args[0], 'utf8'), key, cfg, item => currentAsk(cfg.orcaPath, item), Date.now, cfg.botAddress);
       console.log(JSON.stringify({ ...receipt, audit: cfg.audit || receipt.audit }));
     } finally {
       db.close();
