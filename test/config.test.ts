@@ -64,6 +64,13 @@ test('explicit sources override legacy settings independently', (t) => {
   writeFileSync(path, JSON.stringify(example));
   assert.deepEqual(loadConfig().signingKeySource, example.signingKeySource);
 
+  const socketLimit = process.platform === 'darwin' ? 103 : 107;
+  const socketPath = '/' + 'x'.repeat(socketLimit - 3) + 'é';
+  writeFileSync(path, JSON.stringify({ ...example, socketPath }));
+  assert.equal(loadConfig().socketPath, socketPath);
+  writeFileSync(path, JSON.stringify({ ...example, socketPath: socketPath + 'x' }));
+  assert.throws(loadConfig, /Invalid bridge config/);
+
   for (const cardLifetimeHours of [2.5, 336]) {
     writeFileSync(path, JSON.stringify({ ...example, cardLifetimeHours }));
     assert.equal(loadConfig().cardLifetimeHours, cardLifetimeHours);
