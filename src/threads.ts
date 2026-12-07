@@ -22,7 +22,7 @@ export async function startThread(channel: Pick<TextChannel, 'send' | 'threads'>
 export async function publishThread(
   input: Record<string, unknown>,
   channelId: string,
-  codingChannel: () => Promise<Pick<TextChannel, 'send' | 'threads'>>,
+  configuredChannel: () => Promise<Pick<TextChannel, 'send' | 'threads'>>,
   fetchChannel: (id: string) => Promise<Channel | null>,
   onPosted?: (channelId: string) => void,
 ) {
@@ -35,7 +35,7 @@ export async function publishThread(
     if (typeof name !== 'string' || !name.trim() || name.length > 100) {
       throw new Error('Thread name must contain 1–100 characters');
     }
-    const channel = await codingChannel();
+    const channel = await configuredChannel();
     const thread = await startThread(channel, name, name);
     try {
       await thread.send(message);

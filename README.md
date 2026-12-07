@@ -38,9 +38,9 @@ Invoke the CLI with `node src/cli.ts`. Use `orca-discord` if the executable is o
 | `post --text 'Started item #42'` | Post a notice to the configured destination |
 | `dm --text 'Reply from Orca'` | Send a direct message to the configured owner in either delivery mode |
 | `thread --name 'Item #42' --text 'Starting the review'` | Post a starter with the thread name, create a public thread from it, post the update inside, and print the thread ID |
-| `post --thread THREAD_ID --text 'Review complete'` | Post to a public thread in the configured channel |
+| `post --thread THREAD_ID --text 'Review complete'` | Post to an existing thread in the configured channel (public threads only) |
 | `card --item 42` | Read the pending Orca ask and post its approval card |
-| `card --item 42 --thread THREAD_ID` | Post the card in an existing public thread and add a single thread mention in the configured channel |
+| `card --item 42 --thread THREAD_ID` | Post the card in an existing thread (public threads only) and add a single thread mention in the configured channel |
 | `card --item 42 --thread-name 'Item #42'` | Post a question in the configured channel and start a public thread from that message for the card |
 | `card ./card.json` | Post a card with custom context or an HTTPS item link |
 | `verify /absolute/path/to/receipts/REQUEST_ID.json` | Consume a valid receipt and print the verified decision as JSON |
