@@ -24,6 +24,7 @@ test('legacy example config defaults to the macOS account and preserves the sign
     assert.equal(config.publicKeyPath, '/Users/you/.orca/discord-bridge/public.pem');
     assert.equal(config.audit, true);
     assert.equal(config.cardLifetimeHours, 0.5);
+    assert.equal(config.receiptRetentionDays, 90);
     assert.equal(config.delivery, 'channel');
     assert.equal(config.requireMention, true);
     assert.equal(config.ackEmoji, '👀');
@@ -70,6 +71,13 @@ test('explicit sources override legacy settings independently', (t) => {
   assert.equal(loadConfig().socketPath, socketPath);
   writeFileSync(path, JSON.stringify({ ...example, socketPath: socketPath + 'x' }));
   assert.throws(loadConfig, /Invalid bridge config/);
+
+  writeFileSync(path, JSON.stringify({ ...example, receiptRetentionDays: 30 }));
+  assert.equal(loadConfig().receiptRetentionDays, 30);
+  for (const receiptRetentionDays of [0, -1, 1.5, '90', null]) {
+    writeFileSync(path, JSON.stringify({ ...example, receiptRetentionDays }));
+    assert.throws(loadConfig, /Invalid receiptRetentionDays/);
+  }
 
   for (const cardLifetimeHours of [2.5, 336]) {
     writeFileSync(path, JSON.stringify({ ...example, cardLifetimeHours }));

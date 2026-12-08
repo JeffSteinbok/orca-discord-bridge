@@ -18,6 +18,7 @@ import { forwardDm, forwardGuild, gatewayIntents } from './inbound.ts';
 import { typingIndicators } from './typing.ts';
 import { readSecret } from './secrets.ts';
 import { approvalPrefix, buttons, clip, deliverVerificationFeedback, handleApproval, recoverVerificationFeedback } from './approval-feedback.ts';
+import { dayMs, pruneExpiredState } from './retention.ts';
 import { pendingAskAsync } from './orca.ts';
 import { askHash, isEvent, itemNumber, lifetimeMs, openStore, requestId, type Card } from './core.ts';
 
@@ -163,6 +164,7 @@ client.once(Events.ClientReady, () => void reportVerification());
 setInterval(() => void reportVerification(), 2_000).unref();
 
 let delivering = false;
+let nextPrune = 0;
 async function deliver() {
   if (delivering) return;
   delivering = true;
@@ -185,10 +187,32 @@ async function deliver() {
             '--retry-request', mailRequest,
             '--body', `Verify the local receipt before use: ${path}`,
           ], { timeout: 10_000 });
+        } else {
+          if (!client.isReady() || editing.has(card.request)) continue;
+          const consumed = verifier.prepare('SELECT 1 FROM consumed WHERE request = ?').get(card.request);
+          const channel = card.channel ?? cfg.channelId;
+          if (!consumed && channel && card.app === client.application.id) {
+            await client.rest.patch(Routes.channelMessage(channel, card.message), {
+              body: {
+                content: 'This decision expired before delivery to Orca. Request a new approval card to try again.',
+                components: [],
+                allowed_mentions: allowedMentions,
+              },
+            });
+          }
         }
         db.prepare('UPDATE cards SET delivered = 1 WHERE request = ?').run(card.request);
       } catch {
         console.error('Receipt delivery will retry', card.request);
+      }
+    }
+    const now = Date.now();
+    if (client.isReady() && now >= nextPrune) {
+      nextPrune = now + dayMs;
+      try {
+        pruneExpiredState(verifier, drop, now - cfg.receiptRetentionDays * dayMs);
+      } catch {
+        console.error('Could not prune expired Discord approval state');
       }
     }
   } finally {
@@ -225,7 +249,7 @@ const socketAlreadyListening = await new Promise<boolean>((resolve, reject) => {
 });
 if (socketAlreadyListening) throw new Error('Bridge already running');
 server.listen(cfg.socketPath, () => chmodSync(cfg.socketPath, 0o600));
-void deliver();
+client.once(Events.ClientReady, () => void deliver());
 setInterval(() => void deliver(), 15_000).unref();
 try {
   await client.login(readSecret(cfg.tokenSource, 'Discord token'));

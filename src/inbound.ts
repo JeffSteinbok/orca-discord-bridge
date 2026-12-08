@@ -68,7 +68,7 @@ export async function forwardGuild(
     '',
     content,
   ].join('\n');
-  await forward(message, cfg, 'Discord #coding', body, run, trackForward);
+  await forward(message, cfg, 'Discord channel message', body, run, trackForward);
 }
 
 async function forward(message: Incoming, cfg: OrcaDestination, subject: string, body: string, run: Run, trackForward?: TrackForward) {
