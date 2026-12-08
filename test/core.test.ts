@@ -1,7 +1,11 @@
 /** Unit tests for card binding and receipt verification with in-memory state and ephemeral signing keys. */
 import { strict as assert } from 'node:assert';
 import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { dayMs, pruneExpiredState } from '../src/retention.ts';
 import { askHash, lifetimeMs, openStore, recordClick, requestId, verifyReceipt, type Card, type Click } from '../src/core.ts';
 
 function fixture(thread?: string, options?: string[], dm?: string, cardLifetimeHours = 0.5) {
@@ -38,6 +42,25 @@ test('owner decision is signed, inherits audit mode and can only be used once', 
   assert.throws(() => f.record(), /already decided/);
   const verify = () => verifyReceipt(f.verifier, f.receipt(), f.key.publicKey, f.policy, f.getCurrentAsk, () => f.time);
   assert.deepEqual(verify(), decision);
+  assert.throws(verify, /already used/);
+});
+
+test('a used receipt stays consumed after pruning and rolling the clock back', t => {
+  const drop = mkdtempSync(join(tmpdir(), 'orca-replay-'));
+  t.after(() => rmSync(drop, { recursive: true, force: true }));
+  const f = fixture();
+  f.record();
+  const envelope = f.receipt();
+  const verify = () => verifyReceipt(f.verifier, envelope, f.key.publicKey, f.policy, f.getCurrentAsk, () => f.time);
+  verify();
+  f.verifier.exec(`
+    ATTACH DATABASE ':memory:' AS bridge;
+    CREATE TABLE bridge.cards (request TEXT PRIMARY KEY, card TEXT NOT NULL, receipt TEXT);
+  `);
+  f.verifier.prepare('INSERT INTO bridge.cards VALUES (?, ?, ?)').run(f.card.request, JSON.stringify(f.card), envelope);
+  const future = f.card.expires + 91 * dayMs;
+  pruneExpiredState(f.verifier, drop, future - 90 * dayMs);
+  assert.equal(f.verifier.prepare('SELECT request FROM bridge.cards').get(), undefined);
   assert.throws(verify, /already used/);
 });
 

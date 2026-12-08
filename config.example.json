@@ -11,6 +11,7 @@
   "orcaPath": "/home/you/.local/bin/orca",
   "audit": true,
   "cardLifetimeHours": 0.5,
+  "receiptRetentionDays": 90,
   "tokenSource": {
     "type": "env",
     "name": "ORCA_DISCORD_TOKEN"

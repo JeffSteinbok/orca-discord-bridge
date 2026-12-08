@@ -13,7 +13,7 @@ export type Config = Delivery & {
   ownerId: string; botAddress: string; socketPath: string;
   tokenSource: SecretSource; signingKeySource: SecretSource; publicKeyPath: string;
   ackEmoji: string; requireMention: boolean; typingTimeoutSeconds: number;
-  orcaPath: string; audit: boolean; cardLifetimeHours: number;
+  orcaPath: string; audit: boolean; cardLifetimeHours: number; receiptRetentionDays: number;
 };
 
 function secretSource(cfg: Record<string, unknown>, field: string, legacyItem: string): SecretSource {
@@ -62,6 +62,10 @@ export function loadConfig(): Config {
       cardLifetimeHours <= 0 || cardLifetimeHours > 336) {
     throw new Error('Invalid cardLifetimeHours: expected a number greater than 0 and at most 336');
   }
+  const { receiptRetentionDays = 90 } = cfg;
+  if (!Number.isSafeInteger(receiptRetentionDays) || receiptRetentionDays < 1) {
+    throw new Error('Invalid receiptRetentionDays: expected a positive whole number');
+  }
   const { ackEmoji = defaultAckEmoji, requireMention = true, typingTimeoutSeconds = 180 } = cfg;
   if (typeof ackEmoji !== 'string' || !ackEmoji.trim()) throw new Error('Invalid ackEmoji: expected a nonempty emoji string');
   if (typeof requireMention !== 'boolean') throw new Error('Invalid requireMention: expected a boolean');
@@ -69,7 +73,7 @@ export function loadConfig(): Config {
     throw new Error('Invalid typingTimeoutSeconds: expected a whole number of seconds from 1 to 2147483');
   }
   return {
-    ...cfg, delivery, cardLifetimeHours, ackEmoji, requireMention, typingTimeoutSeconds,
+    ...cfg, delivery, cardLifetimeHours, receiptRetentionDays, ackEmoji, requireMention, typingTimeoutSeconds,
     tokenSource: secretSource(cfg, 'tokenSource', 'tokenItem'),
     signingKeySource: secretSource(cfg, 'signingKeySource', 'signingKeyItem'),
   };

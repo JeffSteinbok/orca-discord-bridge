@@ -1,6 +1,6 @@
 # Install Orca Discord Bridge
 
-Install Node.js 24.4+ and Orca on Linux or macOS. From the bridge checkout, run `npm ci` and `npm run check`.
+Install Node.js 24.4+ and Orca on Linux or macOS. Check out a version tag, such as `v0.2.0`, then run `npm ci` and `npm run check`. To roll back code, select the previous known-good tag, reinstall its dependencies with `npm ci`, and reload only the bridge service.
 
 ## Discord Developer Portal
 
@@ -33,6 +33,7 @@ chmod 600 "$HOME/.orca/discord-bridge/config.json"
 | `ackEmoji` | Discord reaction string, defaults to `👀`. The bridge leaves it on the forwarded message. |
 | `typingTimeoutSeconds` | Whole seconds to refresh typing after the latest successful forward in a destination. Defaults to `180`. A successful `reply`, `post`, or `dm` in that destination stops the refreshes. |
 | `ownerId` | Discord user ID for DM delivery, inbound DMs and guild messages, and card decisions |
+| `receiptRetentionDays` | Whole days to keep expired cards and receipts. Defaults to `90`. The bridge prunes local state daily. |
 | `cardLifetimeHours` | Card and receipt lifetime in hours. Defaults to `0.5` (30 minutes). Must be greater than `0` and at most `336` (14 days). |
 | `botAddress` | Orca bot address for receipt status mail and owner DM or guild questions, such as `bot:<id>` |
 | `tokenSource`, `signingKeySource` | Sources for the Discord token and base64-encoded PKCS#8 Ed25519 private key |

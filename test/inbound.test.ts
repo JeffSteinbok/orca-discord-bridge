@@ -66,7 +66,7 @@ test('guild forwarding requires an explicit bot mention from the owner in the co
 
   const expected = (url: string, thread = '') => [[cfg.orcaPath, [
     'orchestration', 'send', '--environment', 'local', '--from', 'discord-bridge',
-    '--to', cfg.botAddress, '--type', 'question', '--subject', 'Discord #coding', '--body',
+    '--to', cfg.botAddress, '--type', 'question', '--subject', 'Discord channel message', '--body',
     `Discord message: ${url}\nMessage ID: ${messageId}\n${thread}\nLine one\nLine two`,
   ]], '👀'];
   await forwardGuild(message, config, botId, run);

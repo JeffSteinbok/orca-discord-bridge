@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChannelType, type AnyThreadChannel, type DMChannel, type TextChannel } from 'discord.js';
-import { destinations } from '../src/delivery.ts';
+import { destinations, notifyReceipt } from '../src/delivery.ts';
 
 test('DM delivery routes posts, thread updates and card destinations to the owner', async () => {
   const content: string[] = [];
@@ -110,4 +110,26 @@ test('only a successful outbound post or reply stops typing in its actual destin
   await route.post({ command: 'dm', text: 'DM reply' });
   assert.deepEqual(events, [channelId, threadId, threadId, channelId, dmId]
     .flatMap(id => [`sent ${id}`, `stopped ${id}`]));
+});
+
+
+test('expiry reports unconfirmed delivery when Orca accepted the receipt but its response was lost', async () => {
+  const expires = 1000;
+  let accepted = 0;
+  const send = async () => {
+    accepted++;
+    throw new Error('Timed out waiting for Orca');
+  };
+  const updates: string[] = [];
+  const reportExpiry = async (notice: string) => {
+    updates.push(notice);
+    return true;
+  };
+  await assert.rejects(notifyReceipt(expires, send, reportExpiry, expires - 1), /Timed out/);
+  assert.deepEqual(updates, []);
+  assert.equal(await notifyReceipt(expires, send, reportExpiry, expires), true);
+  assert.equal(accepted, 1);
+  assert.deepEqual(updates, [
+    'This decision has expired. The bridge could not confirm delivery. Check the Orca app for its status.',
+  ]);
 });

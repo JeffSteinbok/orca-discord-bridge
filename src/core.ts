@@ -68,6 +68,9 @@ export function openStore(path: string) {
     CREATE TABLE IF NOT EXISTS verification_feedback (
       request TEXT PRIMARY KEY, receipt TEXT NOT NULL, status TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
     );
+    CREATE INDEX IF NOT EXISTS cards_pending_receipts ON cards(request)
+      WHERE receipt IS NOT NULL AND delivered = 0;
+    CREATE INDEX IF NOT EXISTS feedback_pending ON verification_feedback(request) WHERE delivered = 0;
   `);
   return db;
 }

@@ -49,7 +49,7 @@ Set `delivery` to `"channel"` to enable the public thread behavior above. With `
 
 In either mode, new text DMs from `ownerId` go to `botAddress` as Orca questions with the subject **Discord DM**. It ignores edits, bot messages, and messages from other users.
 
-The bridge forwards new owner messages in `channelId` and its visible threads according to the settings below. It removes its own mention and sends the text as **Discord #coding**, with the Discord message link and ID and, in threads, the thread name and ID. For messages without text, the link identifies the original message.
+The bridge forwards new owner messages in `channelId` and its visible threads according to the settings below. It removes its own mention and sends the text as **Discord channel message**, with the Discord message link and ID and, in threads, the thread name and ID. For messages without text, the link identifies the original message.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ With `requireMention: false`, enable **Message Content Intent** on the app’s *
 Use the IDs from the forwarded question to answer in Discord.
 
 ```sh
-orca-discord reply --to "$message_id" --in "$channel_id" --text "Answer in #coding"
+orca-discord reply --to "$message_id" --in "$channel_id" --text "Reply from Orca"
 orca-discord reply --to "$message_id" --in "$thread_id" --text "Answer in the thread"
 orca-discord reply --to "$thread_id" --text "Post a thread update without quoting a message"
 ```
