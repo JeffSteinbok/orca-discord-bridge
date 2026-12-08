@@ -14,12 +14,6 @@ export function pruneExpiredState(db: DatabaseSync, drop: string, cutoff: number
       WHERE json_type(card, '$.expires') = 'integer' AND json_extract(card, '$.expires') < ?
     `).all(cutoff);
     const deleteCard = db.prepare('DELETE FROM bridge.cards WHERE request = ?');
-    // Preserve legacy replay markers when no stored receipt establishes their expiry.
-    const deleteConsumed = db.prepare(`
-      DELETE FROM consumed WHERE request = ? AND EXISTS (
-        SELECT 1 FROM bridge.cards WHERE request = consumed.request AND receipt IS NOT NULL
-      )
-    `);
     for (const { request } of cards) {
       if (typeof request !== 'string' || !isRequest(request)) continue;
       for (const suffix of ['.json', '.json.tmp']) {
@@ -29,7 +23,6 @@ export function pruneExpiredState(db: DatabaseSync, drop: string, cutoff: number
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }
       }
-      deleteConsumed.run(request);
       deleteCard.run(request);
     }
     db.prepare(`

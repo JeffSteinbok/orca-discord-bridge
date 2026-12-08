@@ -120,11 +120,11 @@ export async function handleApproval(interaction: ApprovalInteraction, dependenc
   }
 }
 
-/** Recover committed decisions whose separate feedback write did not complete. */
+/** Recover missing feedback by looking up replay markers for retained cards. */
 export function recoverVerificationFeedback(db: DatabaseSync, botAddress: string, audit: boolean) {
   const rows = db.prepare(`
     SELECT consumed.request, consumed.interaction, cards.receipt
-    FROM consumed JOIN bridge.cards AS cards USING (request)
+    FROM bridge.cards AS cards CROSS JOIN consumed USING (request)
     LEFT JOIN verification_feedback USING (request)
     WHERE cards.receipt IS NOT NULL
       AND (verification_feedback.status IS NULL OR verification_feedback.status LIKE 'Rejected:%')

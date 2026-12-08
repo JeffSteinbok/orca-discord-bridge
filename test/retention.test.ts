@@ -44,7 +44,7 @@ test('prunes expired state and files while preserving current receipts and pendi
   pruneExpiredState(verifier, drop, cutoff);
   pruneExpiredState(verifier, drop, cutoff);
   assert.deepEqual(cards.prepare('SELECT request FROM cards ORDER BY request').all().map(row => row.request), [recent, active]);
-  assert.deepEqual(verifier.prepare('SELECT request FROM consumed ORDER BY request').all().map(row => row.request), [recent, active, unmatched]);
+  assert.deepEqual(verifier.prepare('SELECT request FROM consumed ORDER BY request').all().map(row => row.request), [old, recent, active, unmatched]);
   assert.deepEqual(verifier.prepare('SELECT request FROM verification_feedback ORDER BY request').all().map(row => row.request), [recent, active, pending]);
   assert.equal(existsSync(join(drop, old + '.json')), false);
   assert.equal(existsSync(join(drop, old + '.json.tmp')), false);
