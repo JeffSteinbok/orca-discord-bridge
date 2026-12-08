@@ -13,7 +13,7 @@ import {
 import { fallbackOptions, renderCardBody } from './card-body.ts';
 import { loadConfig, privateDirectory, storePath } from './config.ts';
 import { ThreadMessageError } from './threads.ts';
-import { allowedMentions, destinations } from './delivery.ts';
+import { allowedMentions, destinations, notifyReceipt } from './delivery.ts';
 import { forwardDm, forwardGuild, gatewayIntents } from './inbound.ts';
 import { typingIndicators } from './typing.ts';
 import { readSecret } from './secrets.ts';
@@ -176,7 +176,7 @@ async function deliver() {
       try {
         writeFileSync(path + '.tmp', String(row.receipt) + '\n', { mode: 0o600 });
         renameSync(path + '.tmp', path);
-        if (Date.now() < card.expires) {
+        const handled = await notifyReceipt(card.expires, async () => {
           // Reuse one Orca mutation UUID if delivery succeeds but its response is lost.
           const mailRequest = card.request.replace(
             /^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5',
@@ -187,20 +187,22 @@ async function deliver() {
             '--retry-request', mailRequest,
             '--body', `Verify the local receipt before use: ${path}`,
           ], { timeout: 10_000 });
-        } else {
-          if (!client.isReady() || editing.has(card.request)) continue;
+        }, async notice => {
+          if (!client.isReady() || editing.has(card.request)) return false;
           const consumed = verifier.prepare('SELECT 1 FROM consumed WHERE request = ?').get(card.request);
           const channel = card.channel ?? cfg.channelId;
           if (!consumed && channel && card.app === client.application.id) {
             await client.rest.patch(Routes.channelMessage(channel, card.message), {
               body: {
-                content: 'This decision expired before delivery to Orca. Request a new approval card to try again.',
+                content: notice,
                 components: [],
                 allowed_mentions: allowedMentions,
               },
             });
           }
-        }
+          return true;
+        });
+        if (!handled) continue;
         db.prepare('UPDATE cards SET delivered = 1 WHERE request = ?').run(card.request);
       } catch {
         console.error('Receipt delivery will retry', card.request);

@@ -6,6 +6,16 @@ export const allowedMentions = { parse: [] as [] };
 export const threadKey = (value: unknown): value is string =>
   typeof value === 'string' && !!value.trim() && value.length <= 100 && !/[\r\n]/.test(value);
 
+/** Send while the receipt is valid, or report unconfirmed delivery after expiry. */
+export async function notifyReceipt(expires: number, send: () => Promise<unknown>,
+  reportExpiry: (notice: string) => Promise<boolean>, now = Date.now()) {
+  if (now >= expires) {
+    return reportExpiry('This decision has expired. The bridge could not confirm delivery. Check the Orca app for its status.');
+  }
+  await send();
+  return true;
+}
+
 export function destinations(
   cfg: Delivery,
   guildChannel: (id: string) => Promise<TextChannel>,
