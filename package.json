@@ -18,7 +18,7 @@
     "discord.js": "^14.26.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   },
   "description": "Discord task posts and signed owner-approval buttons for Orca bots.",
